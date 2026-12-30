@@ -112,6 +112,33 @@ static inline bool dc_compare_i64(unsigned op, int64_t x, int64_t y) {
                          : x >= y;
 }
 
+static inline bool dc_interval(unsigned op, int64_t value, uint64_t *start, uint64_t *limit) {
+    /* Use a single unsigned distance test for every comparison.
+     * NE accepts the circular interval starting just after the bound. */
+    uint64_t low = (uint64_t)INT64_MIN, high = INT64_MAX;
+    switch (op) {
+    case OP_LT:
+        if (value == INT64_MIN) return false;
+        high = (uint64_t)value - 1;
+        break;
+    case OP_LE: high = (uint64_t)value; break;
+    case OP_GT:
+        if (value == INT64_MAX) return false;
+        low = (uint64_t)value + 1;
+        break;
+    case OP_GE: low = (uint64_t)value; break;
+    case OP_EQ: low = high = (uint64_t)value; break;
+    case OP_NE:
+        low = (uint64_t)value + 1;
+        high = (uint64_t)value - 1;
+        break;
+    default: return false;
+    }
+    *start = low;
+    *limit = high - low;
+    return true;
+}
+
 static inline bool present(const dc_column *col, size_t i) { return (col->valid[i / 8] >> (i % 8)) & 1u; }
 
 typedef struct column_store {
@@ -197,6 +224,7 @@ typedef struct {
 } dc_guard;
 bool dc_constant(const teal_program *, const cell *, const ins *, cell *);
 void dc_prepare_guard(dc_guard *, const input_filter *, int, const column_store *);
+size_t dc_filter_rows(const dc_guard *, int, const column_store *, const dc_column *, uint16_t *, size_t);
 bool dc_like_block(const dc_guard *, const column_store *, const dc_block *, uint8_t *);
 bool dc_accept(const dc_guard *, int, const column_store *, const dc_column *, size_t);
 size_t dc_sorted_blocks(const column_store *, int);

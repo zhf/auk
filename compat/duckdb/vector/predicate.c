@@ -266,3 +266,45 @@ bool dc_accept(const dc_guard *g, int id, const column_store *t, const dc_column
     r_eval_op(g->p, n, a, b, &result, scratch);
     return (result.as.i != 0) != term->invert;
 }
+
+/* Compact the offsets in order. Every conjunct narrows the input to the
+ * next one. Use the scalar guard for nullable inputs, disjunctions that
+ * need three-valued logic and expressions with more complex coercions. */
+size_t dc_filter_rows(const dc_guard *g, int id, const column_store *table, const dc_column *cols, uint16_t *rows,
+                      size_t n) {
+    if (!id || !n) return n;
+    const dc_test *term = g->tests + id;
+    if (term->op->op == OP_AND) {
+        n = dc_filter_rows(g, term->a, table, cols, rows, n);
+        return dc_filter_rows(g, term->b, table, cols, rows, n);
+    }
+    size_t m = 0;
+    if (term->op->op == OP_OR) {
+        const dc_test *a = g->tests + term->a, *b = g->tests + term->b;
+        if (a->coded && b->coded && !a->bound.is_null && !b->bound.is_null && !a->invert && !b->invert &&
+            a->a == b->a && a->op->op == OP_EQ && b->op->op == OP_EQ && !cols[a->a].index.has_null) {
+            const dc_column *col = cols + a->a;
+            for (size_t j = 0; j < n; j++) {
+                uint16_t i = rows[j];
+                uint32_t word = dc_code(col, i);
+                rows[m] = i;
+                m += (word == a->word) | (word == b->word);
+            }
+            return m;
+        }
+    }
+    if (term->simple && !term->invert && !cols[term->a].index.has_null &&
+        (term->b < 0 ? !term->bound.is_null : !cols[term->b].index.has_null)) {
+        const dc_column *a = cols + term->a, *b = term->b < 0 ? NULL : cols + term->b;
+        for (size_t j = 0; j < n; j++) {
+            uint16_t i = rows[j];
+            int64_t x = dc_number(a, i), y = b ? dc_number(b, i) : term->bound.as.i;
+            rows[m] = i;
+            m += dc_compare_i64(term->op->op, x, y);
+        }
+        return m;
+    }
+    for (size_t j = 0; j < n; j++)
+        if (dc_accept(g, id, table, cols, rows[j])) rows[m++] = rows[j];
+    return m;
+}

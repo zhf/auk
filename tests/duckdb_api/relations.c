@@ -733,6 +733,23 @@ static void joined_values(duckdb_connection c) {
     setup(c, "DROP TABLE repeats");
     setup(c, "DROP TABLE rates");
 
+    /* Five adjacent rows per key span a block boundary. A repeated
+     * match inside the first four or on the following page invalidates
+     * the partial totals and must replay the entire join. */
+    const char *sides[] = {"i%5", "CASE WHEN i=3 THEN 0 ELSE i%5 END",
+                           "CASE WHEN i=16384 THEN 0 ELSE i%5 END"};
+    for (unsigned i = 0; i < sizeof(sides) / sizeof(sides[0]); i++) {
+        char sql[256];
+        snprintf(sql, sizeof(sql), "CREATE TABLE rates AS SELECT i//5 AS pid,%s AS side,"
+                                   "i-10000 AS price FROM range(20480) r(i)", sides[i]);
+        setup(c, sql);
+        r_find(cat, "tx")->batch = r_find(cat, "dims")->batch = r_find(cat, "rates")->batch = track_batch;
+        trees = 0;
+        compare(c, profit, false, 0);
+        CHECK(trees == (i == 0));
+        setup(c, "DROP TABLE rates");
+    }
+
     /* A unique leading key determines the other grouping fields, including
      * values on a descendant. Cover multiple build blocks and tied sums. */
     setup(c, "CREATE TABLE owners AS SELECT i AS oid, (i%13) AS region, "
@@ -1057,6 +1074,18 @@ static void grouped_union(duckdb_connection c) {
     for (int i = 0; i < 31; i++)
         CHECK(duckdb_value_int64(&r, 1, i) == 1024);
     duckdb_destroy_result(&r);
+    /* Each of the 1,024 groups has the same 32 distinct values across
+     * three partitions. The final count can use disjoint group ranges. */
+    const char *many = "SELECT i%1024 AS g,COUNT(DISTINCT i%32768) FILTER(i>=0) "
+                       "FROM readings GROUP BY g ORDER BY g";
+    launches = 0;
+    compare(c, many, false, 0);
+    CHECK(launches == 3);
+    r = query(c, many);
+    CHECK(duckdb_row_count(&r) == 1024);
+    for (int i = 0; i < 1024; i++)
+        CHECK(duckdb_value_int64(&r, 1, i) == 32);
+    duckdb_destroy_result(&r);
     /* A negative set widens the representation and uses the serial union. */
     launches = 0;
     compare(c, "SELECT k,COUNT(DISTINCT -(i%31744)) FILTER(i>=0) FROM readings GROUP BY k ORDER BY k",
@@ -1145,6 +1174,16 @@ static void filtered_keys(duckdb_connection c) {
                "ON a.k=b.k WHERE b.amount>=1 AND b.amount<=65535", false, 0);
     compare(c, "SELECT COUNT(*) FILTER (WHERE a.k>=0) FROM probe a JOIN lookup b "
                "ON a.k=b.k WHERE b.amount>=800 AND b.amount<800", false, 0);
+    compare(c, "SELECT SUM(b.k) FROM probe a JOIN lookup b ON a.k=b.k "
+               "WHERE b.k>=-32766 AND b.k<32769 AND a.k<>16", false, 0);
+    compare(c, "SELECT SUM(b.k) FROM probe a JOIN lookup b ON a.k=b.k "
+               "WHERE b.k>=9223372036854775807 AND b.k<0", false, 0);
+    /* Narrow ranges must keep input order across batches. Exercise a
+     * dictionary disjunction, NULLs and a column-to-column comparison. */
+    compare(c, "SELECT k,amount FROM lookup WHERE k>=-65333 AND k<65432 "
+               "AND (label='0' OR label='3') AND k<amount", false, 0);
+    compare(c, "SELECT k FROM lookup WHERE k>=-513 AND k<2049 "
+               "AND (label='2' OR label=CAST(NULL AS VARCHAR))", false, 0);
     setup(c, "DROP TABLE probe");
     setup(c, "DROP TABLE lookup");
 }

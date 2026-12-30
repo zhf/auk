@@ -27,29 +27,7 @@ bool dc_plan_fold(dc_fold *f, const batch_query *q, const uint16_t *ops, unsigne
         if (n->op < OP_EQ || n->op > OP_GE || tests[j].bound.is_null ||
             (!fixed_type(t) && t.id != TEAL_DATE && t.id != TEAL_TIMESTAMP))
             return false;
-        /* Use a single unsigned distance test for every comparison.
-         * NE accepts the circular interval starting just after the bound. */
-        int64_t value = tests[j].bound.as.i;
-        uint64_t low = (uint64_t)INT64_MIN, high = INT64_MAX;
-        switch (n->op) {
-        case OP_LT:
-            if (value == INT64_MIN) return false;
-            high = (uint64_t)value - 1;
-            break;
-        case OP_LE: high = (uint64_t)value; break;
-        case OP_GT:
-            if (value == INT64_MAX) return false;
-            low = (uint64_t)value + 1;
-            break;
-        case OP_GE: low = (uint64_t)value; break;
-        case OP_EQ: low = high = (uint64_t)value; break;
-        case OP_NE:
-            low = (uint64_t)value + 1;
-            high = (uint64_t)value - 1;
-            break;
-        }
-        f->tests[j].low = low;
-        f->tests[j].span = high - low;
+        if (!dc_interval(n->op, tests[j].bound.as.i, &f->tests[j].low, &f->tests[j].span)) return false;
         f->tests[j].column = (unsigned)code[n->a].val;
     }
     f->ntests = ntests;

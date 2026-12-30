@@ -61,7 +61,7 @@ typedef struct context {
     scan_filter match;
     const correlation *membership;
     const row_store *members;
-    int member_column, other;
+    int member_column, probe_column, other;
     bool matched, group_by_build;
     total *last_group;
     uint8_t *right_seen;

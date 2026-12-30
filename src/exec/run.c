@@ -261,6 +261,13 @@ static teal_status subquery(context *c, int id, cell *out) {
     return read_subquery(c, id, lhs, store, out);
 }
 
+/* Equal-length text literals can often be rejected by the final byte.
+ * Always compare the remaining bytes before accepting a match. */
+static bool matches_text(cell v, const char *text, uint32_t length) {
+    if (v.length != length) return false;
+    return !length || (v.as.text[length - 1] == text[length - 1] && !memcmp(v.as.text, text, length - 1));
+}
+
 /* The compiler expands IN lists into a balanced OR. For equality
  * tests of the same simple value against literals, evaluate it once.
  * Preserve three-valued logic and never advance past a fallible arm. */
@@ -301,9 +308,8 @@ static teal_status eval_expr(context *c, int id, cell *out) {
         }
         for (unsigned i = head; i; i = c->next_test[i]) {
             const ins *literal = p->code + p->code[i].b;
-            if (value->type.id == TEAL_TEXT
-                    ? (a.length == literal->length && !memcmp(a.as.text, p->literals + literal->val, a.length))
-                    : a.as.i == literal->val) {
+            if (value->type.id == TEAL_TEXT ? matches_text(a, p->literals + literal->val, literal->length)
+                                            : a.as.i == literal->val) {
                 out->as.i = 1;
                 break;
             }
@@ -639,17 +645,26 @@ static void filter_terms(context *c, unsigned id) {
     } else if (!guaranteed(c->x->p, c->s, n)) c->terms[c->nterms++] = (uint16_t)id;
 }
 
-static teal_status consume(context *c) {
-    r_release_held(c);
+/* Keep evaluating after UNKNOWN: a later term can still fail. */
+static teal_status passes_terms(context *c, unsigned first, bool *pass) {
+    *pass = false;
     bool unknown = false;
-    for (unsigned j = 0; j < c->nterms; j++) {
+    for (unsigned j = first; j < c->nterms; j++) {
         cell v;
         unsigned id = c->terms[j];
         TRY(eval(c, id, &v));
         if (v.is_null) unknown = true;
         else if (!r_wide(v, c->x->p->code[id].type)) return TEAL_OK;
     }
-    if (unknown) return TEAL_OK;
+    *pass = !unknown;
+    return TEAL_OK;
+}
+
+static teal_status consume(context *c) {
+    r_release_held(c);
+    bool pass;
+    TRY(passes_terms(c, 0, &pass));
+    if (!pass) return TEAL_OK;
     if (c->s->ngroup) {
         int col = c->width;
         for (int i = 0; i < c->s->ngroup; i++)
@@ -1360,13 +1375,15 @@ teal_status r_probe(void *state, const cell *v) {
     }
     return TEAL_OK;
 }
-static scan_filter range_filter(context *c) {
+/* A reusable probe binds the outer column once. An ordinary scan
+ * already has its outer row and can bind the value immediately. */
+static scan_filter range_filter(context *c, int *probe_column) {
     scan_filter f = {.key = -1, .stats = &c->x->work->stats};
     if (c->s->outer == R_FULL || (c->on && c->on->predicate)) return f;
     const ins *code = c->x->p->code, *n = code + c->s->filter;
-    if (c->outer && c->x->allow_indexes && c->s->left) {
-        /* Only the leading conjunct can be skipped without changing
-         * short-circuit errors. Keep the complete filter on candidate rows. */
+    if ((probe_column || c->outer) && c->x->allow_indexes && c->s->left) {
+        /* Only a leading equality can drive the lookup without
+         * changing the order of potentially fallible terms. */
         const ins *test = n;
         while (test->op == OP_AND) test = code + test->a;
         if (test->op == OP_EQ) {
@@ -1377,10 +1394,11 @@ static scan_filter range_filter(context *c) {
                 b = tmp;
             }
             if (a->op == OP_FIELD && b->op == OP_OUTER && a->val < c->left && range_integer(a->type) &&
-                range_integer(b->type) && !c->outer[b->val].is_null) {
+                range_integer(b->type) && (probe_column || !c->outer[b->val].is_null)) {
                 f.seek = c->x->seeks + (c->s - c->x->p->steps);
                 f.column = (int)a->val;
-                f.value = c->outer[b->val].as.i;
+                if (probe_column) *probe_column = (int)b->val;
+                else f.value = c->outer[b->val].as.i;
                 f.work = c->x->work;
             }
         }
@@ -1401,7 +1419,7 @@ static scan_filter range_filter(context *c) {
 }
 /* Only the comparison immediately after the leading correlation can
  * reject an index hit without bypassing an earlier fallible expression.
- * Keep the original predicate for every candidate, including UNKNOWN. */
+ * Candidates with an UNKNOWN second term still evaluate it normally. */
 static void prepare_probe(context *c) {
     const teal_program *p = c->x->p;
     const stage *s = c->s;
@@ -1425,27 +1443,27 @@ static void prepare_probe(context *c) {
     }
 }
 
-static scan_filter probe_filter(context *c) {
-    scan_filter f = range_filter(c);
-    if (f.seek && c->match.second && !c->outer[c->other].is_null) {
-        f.second = c->match.second;
-        f.unequal = c->match.unequal;
-        f.other = c->outer[c->other].as.i;
-    }
-    f.target = c->fields;
-    f.count = c->match.count;
-    memcpy(f.fields, c->match.fields, f.count);
-    f.require_seek = c->x->partition && f.seek;
-    return f;
-}
+/* A point lookup proves its first equality. The optional second
+ * comparison is proven only for a non-NULL candidate. If the provider
+ * declined the index, the callback must evaluate the entire predicate. */
+typedef struct {
+    context *stage;
+    const scan_filter *filter;
+} probe_state;
 
-static teal_status exists_row(void *state, const cell *fields) {
-    context *c = state;
-    (void)fields;
+static teal_status matched_row(void *state, const cell *fields) {
+    const probe_state *probe = state;
+    context *c = probe->stage;
+    const scan_filter *f = probe->filter;
     c->x->work->stats.scanned++;
-    cell v = {.as.i = 1};
-    if (c->s->filter) TRY(eval(c, c->s->filter, &v));
-    c->matched = !v.is_null && v.as.i;
+    unsigned first = 0;
+    if (f->seek && (f->seek->index || f->seek->data)) first = f->second && !fields[f->second - 1].is_null ? 2 : 1;
+    r_release_held(c);
+    bool pass;
+    TRY(passes_terms(c, first, &pass));
+    if (!pass) return TEAL_OK;
+    if (c->grouped) return collect(c, NULL);
+    c->matched = true;
     return TEAL_OK;
 }
 
@@ -1472,11 +1490,15 @@ static teal_status prepare_match(execution *x, unsigned index, bool scalar) {
         r_charge(x->work, memo);
         x->streamed = true;
     }
+    filter_terms(c, s->filter);
+    c->match = range_filter(c, &c->probe_column);
+    c->match.target = c->fields;
+    c->match.require_seek = x->partition && c->match.seek;
     if (scalar) {
         c->grouped = true;
-        filter_terms(c, s->filter);
         scan_filter unused = {0};
         project_inputs(c, &c->match, &unused);
+        c->match.conditions = NULL; /* The predicate depends on the outer row. */
     } else {
         bool needed[R_NODES + 1] = {0}, used[TEAL_FIELDS] = {0};
         needed[s->filter] = true;
@@ -1502,39 +1524,55 @@ static teal_status indexed_match(context *parent, unsigned index, bool scalar, c
     *handled = true;
     c->parent = parent;
     c->outer = parent->fields;
-    scan_filter f = probe_filter(c);
+    /* Keep the worker's binding intact across NULL probes. A missing
+     * outer key cannot reject UNKNOWN before the residual terms run. */
+    scan_filter *f = &c->match, fallback;
+    if (f->seek) {
+        cell key = c->outer[c->probe_column];
+        if (key.is_null || (f->second && c->outer[c->other].is_null)) {
+            fallback = *f;
+            f = &fallback;
+            if (key.is_null) {
+                f->seek = NULL;
+                f->require_seek = false;
+            }
+            f->second = 0;
+        }
+        if (f->seek) f->value = key.as.i;
+        if (f->second) f->other = c->outer[c->other].as.i;
+    }
+    probe_state probe = {c, f};
     const source *src = c->indexed;
     if (scalar) {
         scalar_slot *slot = NULL;
-        if (f.seek && c->memo) {
-            slot = c->memo + teal_bucket(f.value, SCALAR_SLOTS - 1);
-            if (slot->valid && slot->key == f.value) {
+        if (f->seek && c->memo) {
+            slot = c->memo + teal_bucket(f->value, SCALAR_SLOTS - 1);
+            if (slot->valid && slot->key == f->value) {
                 *out = slot->value;
                 return TEAL_OK;
             }
         }
-        if (x->partition && (!f.seek || !src->indexed_keys || !src->indexed_keys(src->store, f.column)))
+        if (x->partition && (!f->seek || !src->indexed_keys || !src->indexed_keys(src->store, f->column)))
             return TEAL_RESOURCE_LIMIT;
-        TRY(src->scan_columns(src->store, r_probe, c, &f));
+        TRY(src->scan_columns(src->store, matched_row, &probe, f));
         TRY(eval(c, c->s->values[0], out));
-        if (slot) *slot = (scalar_slot){f.value, *out, true};
+        if (slot) *slot = (scalar_slot){f->value, *out, true};
         r_reset_totals(c);
         return TEAL_OK;
     }
     const teal_program *p = x->p;
     c->matched = false;
-    if (f.seek && c->match.seek) f.seek = c->match.seek;
-    else if (f.seek && !f.seek->attempted) {
+    if (f->seek && !f->seek->attempted) {
         for (unsigned j = 0; j < p->stages; j++)
-            if (x->seeks[j].table == src->store && x->seeks[j].column == f.column) {
-                c->match.seek = f.seek = x->seeks + j;
+            if (x->seeks[j].table == src->store && x->seeks[j].column == f->column) {
+                f->seek = x->seeks + j;
                 break;
             }
     }
     /* Decline a partition if its equality index cannot fit. A serial
      * retry can use the whole budget instead of rescanning per probe. */
-    f.stop = &c->matched;
-    TRY(src->scan_columns(src->store, exists_row, c, &f));
+    f->stop = &c->matched;
+    TRY(src->scan_columns(src->store, matched_row, &probe, f));
     out->as.i = c->matched;
     return TEAL_OK;
 }
@@ -1720,7 +1758,7 @@ static teal_status run_stage(context *c, const context *groups) {
             }
             c->groups.key[c->groups.keys++] = (sort_key){.index = (uint8_t)col};
         }
-        scan_filter f = range_filter(c);
+        scan_filter f = range_filter(c, NULL);
         if (c->pushed) {
             f.seek = c->pushed->seek;
             f.column = (int)p->code[s->values[c->pushed->column]].val;

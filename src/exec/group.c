@@ -267,6 +267,34 @@ static void *group_values(void *state) {
     return NULL;
 }
 
+typedef struct {
+    const union_job *jobs;
+    unsigned n;
+    size_t begin, end;
+    total *state;
+    uint16_t *seen;
+} count_job;
+static void *count_union(void *ctx) {
+    const count_job *p = ctx;
+    uint16_t *seen = p->seen;
+    /* Tag by one-based group number. There is no per-group clearing
+     * and zero remains a valid distinct value. */
+    for (size_t i = p->begin; i < p->end; i++) {
+        uint16_t tag = (uint16_t)(i + 1);
+        unsigned count = 0;
+        for (unsigned j = 0; j < p->n; j++) {
+            const union_job *job = p->jobs + j;
+            for (size_t k = job->offsets[i]; k < job->offsets[i + 1]; k++) {
+                uint16_t v = job->values[k];
+                count += seen[v] != tag;
+                seen[v] = tag;
+            }
+        }
+        p->state[i].count = count;
+    }
+    return NULL;
+}
+
 bool r_union_packed(group_map *m, size_t groups, workspace *w, const group_map *const *parts,
                     const size_t *lengths, unsigned n, size_t values,
                     void (*parallel)(unsigned, void *(*)(void *), void *, size_t)) {
@@ -274,33 +302,30 @@ bool r_union_packed(group_map *m, size_t groups, workspace *w, const group_map *
     for (unsigned j = 0; j < n; j++)
         if (parts[j]->size && !parts[j]->packed) return false;
     size_t entries = n * (groups + 1);
-    size_t bytes = entries * sizeof(uint32_t) + (values + UINT16_MAX + 1) * sizeof(uint16_t);
+    /* Split the final count by disjoint group ranges. Only large
+     * reductions justify a private 16-bit tag table for each worker. */
+    const size_t tags = UINT16_MAX + 1u;
+    size_t bytes = entries * sizeof(uint32_t) + values * sizeof(uint16_t);
+    unsigned workers =
+        groups >= n * 256 && values >= n * 8192 && bytes + n * tags * sizeof(uint16_t) <= r_available(w) ? n : 1;
+    bytes += workers * tags * sizeof(uint16_t);
     if (bytes > r_available(w)) return false;
     uint32_t *offsets = r_reserve(w, bytes);
     if (!offsets) return false;
     uint16_t *seen = (uint16_t *)(offsets + entries);
-    uint16_t *dst = seen + UINT16_MAX + 1;
+    uint16_t *dst = seen + workers * tags;
     union_job jobs[R_WORKERS];
     for (unsigned j = 0; j < n; j++) {
         jobs[j] = (union_job){parts[j], lengths[j], groups, offsets + j * (groups + 1), dst};
         dst += parts[j]->used;
     }
     parallel(n, group_values, jobs, sizeof(*jobs));
-    /* Tag by one-based group number. There is no per-group clearing
-     * and zero remains a valid distinct value. */
-    for (size_t i = 0; i < groups; i++) {
-        uint16_t tag = (uint16_t)(i + 1);
-        unsigned count = 0;
-        for (unsigned j = 0; j < n; j++) {
-            const union_job *job = jobs + j;
-            for (size_t k = job->offsets[i]; k < job->offsets[i + 1]; k++) {
-                uint16_t v = job->values[k];
-                count += seen[v] != tag;
-                seen[v] = tag;
-            }
-        }
-        m->state[i].count = count;
-    }
+    count_job counts[R_WORKERS];
+    for (unsigned j = 0; j < workers; j++)
+        counts[j] =
+            (count_job){jobs, n, groups * j / workers, groups * (j + 1) / workers, m->state, seen + j * tags};
+    if (workers > 1) parallel(workers, count_union, counts, sizeof(*counts));
+    else count_union(counts);
     w->used -= bytes;
     free(offsets);
     return true;

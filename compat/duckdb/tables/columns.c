@@ -1164,6 +1164,41 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
                 else check_key = false;
             }
         }
+        /* Stage selected row numbers before random lookups. A stop flag
+         * needs exact early-exit accounting, so leave those probes scalar. */
+        const uint8_t *keep = probe ? selected_keys(early) : NULL;
+        bool direct = ranged && keys->narrow && !keys->index.has_null;
+        if (f && !f->stop && !f->subset && (direct || keep)) {
+            uint16_t rows[DC_LANES];
+            size_t at = 0;
+            while (at < b->count) {
+                size_t begin = at, n = 0;
+                if (direct) {
+                    const int32_t *data = keys->data;
+                    while (at < b->count && n < DC_LANES) {
+                        rows[n] = (uint16_t)at;
+                        n += (uint64_t)data[at++] - lo < width;
+                    }
+                } else {
+                    while (at < b->count && n < DC_LANES) {
+                        rows[n] = (uint16_t)at;
+                        n += keep[(uint64_t)dc_number(probe, at++) - early->base];
+                    }
+                }
+                n = dc_filter_rows(&guard, guard.root, table, b->columns, rows, n);
+                f->stats->scanned += at - begin - n;
+                for (size_t j = 0; j < n; j++) {
+                    size_t i = rows[j];
+                    if ((future && !can_match(f->future, f->future_field, b->columns, i)) ||
+                        (check_key && !possible(f, b->columns, i))) {
+                        f->stats->scanned++;
+                        continue;
+                    }
+                    TRY(emit_row(table, b->columns, i, f, emit, ctx));
+                }
+            }
+            continue;
+        }
         for (size_t i = 0; i < b->count; i++) {
             if (probe) {
                 size_t start = i;

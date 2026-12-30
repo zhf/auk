@@ -230,6 +230,39 @@ typedef struct {
     bool duplicate;
 } build_job;
 
+/* A unique build key gives each row its own slot. Resolve simple bounds
+ * once per block, including the common pair of half-open range tests.
+ * Nullable blocks and more complex expressions keep the ordered checks. */
+static bool fill_interval(const build_job *job, const dc_block *block, size_t page) {
+    const dc_chain *chain = job->chain;
+    const branch *b = chain->nodes + job->k;
+    if (!b->predicate || b->children > 1 || !b->index || b->index->next) return false;
+    const test *t = chain->terms + b->predicate;
+    if ((!t->simple && !t->coded) || t->bound.is_null) return false;
+    const dc_column *values = block->columns + t->column;
+    if (values->index.has_null) return false;
+    uint64_t low, span;
+    if (t->next) {
+        const test *lower = chain->terms + t->next;
+        if (!t->simple || t->op->op != OP_LT || !lower->simple || lower->op->op != OP_GE ||
+            lower->column != t->column || lower->next || lower->bound.is_null)
+            return false;
+        if (lower->bound.as.i >= t->bound.as.i) return true;
+        low = (uint64_t)lower->bound.as.i;
+        span = (uint64_t)t->bound.as.i - low - 1;
+    } else if (!dc_interval(t->op->op, t->coded ? (int64_t)t->word : t->bound.as.i, &low, &span)) return false;
+    const dc_column *keys = block->columns + chain->q->path->key[job->k];
+    const branch *child = b->children ? chain->nodes + b->order[b->order[0] == 0] : NULL;
+    for (size_t i = 0; i < block->count; i++) {
+        int64_t v = t->coded ? dc_code(values, i) : dc_number(values, i);
+        bool keep = ((uint64_t)v - low <= span) & (!child || lookup_row(child, block, i) != 0);
+        size_t slot = (uint64_t)dc_number(keys, i) - b->base;
+        if (b->keys) b->keys[slot] = keep;
+        else b->heads[slot] = keep ? (uint32_t)(page * TEAL_DEFAULT_BLOCK_ROWS + i + 1) : 0;
+    }
+    return true;
+}
+
 /* Parallel writes are permitted only with an existing proof of uniqueness. */
 static void *fill_heads(void *ctx) {
     build_job *job = ctx;
@@ -238,6 +271,7 @@ static void *fill_heads(void *ctx) {
     unsigned key = chain->q->path->key[job->k];
     for (size_t page = job->first; page < job->end; page++) {
         const dc_block *block = b->dir[page].block;
+        if (fill_interval(job, block, page)) continue;
         const dc_column *col = block->columns + key;
         for (size_t i = 0; i < block->count; i++) {
             if ((col->index.has_null && !present(col, i)) || !accept(chain, job->k, block, i)) continue;
@@ -431,16 +465,38 @@ static uint32_t refine(const branch *b, const dc_block *block, size_t i, uint32_
     const dc_column *probe = block->columns + b->other;
     if (probe->index.has_null && !present(probe, i)) return 0;
     int64_t value = dc_number(probe, i);
+    /* Consecutive duplicates can share a block and a secondary column.
+     * Follow every link, including non-adjacent and cross-block matches. */
     uint32_t result = 0;
     while (id) {
         size_t offset;
+        const index_block *entry = b->dir + (id - 1) / TEAL_DEFAULT_BLOCK_ROWS;
         const dc_block *page = resolve(b, id, &offset);
         const dc_column *key = page->columns + b->second - 1;
-        if ((!key->index.has_null || present(key, offset)) && dc_number(key, offset) == value) {
-            if (result) return UINT32_MAX;
-            result = id;
+        const uint32_t *links = b->index->next + entry->start;
+        /* Compare four keys together only when the links prove adjacency.
+         * A later match, even on another page, still requires replay. */
+        if (!key->index.has_null && page->count - offset >= 4 && links[offset] == id + 1 &&
+            links[offset + 1] == id + 2 && links[offset + 2] == id + 3) {
+            unsigned mask = 0;
+            for (int j = 0; j < 4; j++) mask |= (unsigned)(dc_number(key, offset + j) == value) << j;
+            if (mask) {
+                if (result || (mask & (mask - 1))) return UINT32_MAX;
+                result = id + (unsigned)__builtin_ctzll(mask);
+            }
+            id = links[offset + 3];
+            continue;
         }
-        id = b->index->next[b->dir[(id - 1) / TEAL_DEFAULT_BLOCK_ROWS].start + offset];
+        for (;;) {
+            if ((!key->index.has_null || present(key, offset)) && dc_number(key, offset) == value) {
+                if (result) return UINT32_MAX;
+                result = id;
+            }
+            uint32_t next = links[offset++];
+            bool adjacent = next == id + 1 && offset < page->count;
+            id = next;
+            if (!adjacent) break;
+        }
     }
     return result;
 }
@@ -522,15 +578,52 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
                 }
             }
         }
+        unsigned consumed = direct;
+        uint32_t *secondary = NULL;
+        /* Gather the next chain heads first so independent lookups can
+         * overlap. Keep both sets of row IDs aligned with surviving rows. */
+        if (direct && root->actions > 1 && root->order[1]) {
+            unsigned k = root->order[1];
+            const branch *b = chain->nodes + k;
+            if (b->second) {
+                secondary = ids + k * DC_LANES;
+                for (size_t l = 0; l < matches; l++) secondary[l] = lookup_row(b, block, rows[l]);
+                size_t n = 0;
+                for (size_t l = 0; l < matches; l++) {
+                    uint32_t id = secondary[l];
+                    if (id) id = refine(b, block, rows[l], id);
+                    if (id == UINT32_MAX) return SIZE_MAX;
+                    secondary[n] = id;
+                    primary[n] = primary[l];
+                    rows[n] = rows[l];
+                    n += id != 0;
+                }
+                matches = n;
+                consumed++;
+            }
+        }
+        if (direct && root->actions == 2 && !root->order[1] && pred->coded && !pred->next &&
+            !block->columns[pred->column].index.has_null) {
+            const dc_column *col = block->columns + pred->column;
+            size_t n = 0;
+            for (size_t l = 0; l < matches; l++) {
+                primary[n] = primary[l];
+                rows[n] = rows[l];
+                n += (dc_code(col, rows[l]) == pred->word) == (pred->op->op == OP_EQ);
+            }
+            matches = n;
+            consumed++;
+        }
         size_t next = direct ? 0 : i;
         while (next < (direct ? matches : block->count) && count < DC_LANES) {
             uint32_t *lane = ids + count;
             size_t at = next++;
             if (direct) {
                 primary[count] = primary[at];
+                if (secondary) secondary[count] = secondary[at];
                 at = rows[at];
             } else i = next;
-            unsigned j = direct;
+            unsigned j = consumed;
             for (; j < root->actions; j++) {
                 unsigned k = root->order[j];
                 if (!k) {
