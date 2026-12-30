@@ -23,6 +23,7 @@ node_modules/
 # Private design notes, milestone logs and agent instructions
 /AGENTS.md
 /docs/AGENT_FIRST.md
+docs/AGENT_STORIES.md
 /docs/ARCHITECTURE.md
 /docs/STATUS.md
 /docs/M[0-9]*.md
