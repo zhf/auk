@@ -1,5 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "catalog/parser.h"
+#ifdef AUK_AGENT
+#include "agent/agent.h"
+#endif
 
 /* Register a bounded scalar macro definition. Argument expressions are bound
  * in the caller, and expansion emits ordinary nodes into its program. */
@@ -475,6 +478,31 @@ auk_status sql_primary(parser *p, int depth, uint16_t *out) {
             if (sql_name_is(t, p->cat->macros[i].name)) return expand_macro(p, i, depth, out);
         if (duck(p) && (word(t, "typeof") || word(t, "alias")))
             return describe_expr(p, word(t, "alias"), depth, out);
+#ifdef AUK_AGENT
+        /* ISO dates have fixed positions. Lower supported formats into
+         * existing typed operations, keeping the plan format unchanged. */
+        if (ag_active() && word(t, "strftime")) {
+            p->at += 2;
+            TRY(sql_expr(p, 1, depth + 1, &x));
+            NEED(pop(p, ','), "expected a format string");
+            tok format = current(p);
+            dtype type = p->plan->code[x].type;
+            if (type.id != AUK_DATE && type.id != AUK_TIMESTAMP)
+                return fail(p, AUK_BINDING, "strftime needs a DATE or TIMESTAMP");
+            static const char *const patterns[] = {"%Y-%m-%d", "%Y-%m", "%Y", "%m", "%d"};
+            const unsigned starts[] = {1, 1, 1, 6, 9}, sizes[] = {10, 7, 4, 2, 2};
+            for (unsigned k = 0; k < 5; k++) {
+                if (format.kind != STR || strlen(patterns[k]) != format.n ||
+                    memcmp(format.p, patterns[k], format.n))
+                    continue;
+                p->at++;
+                NEED(pop(p, ')'), "expected ) after strftime");
+                TRY(sql_node(p, (ins){.op = OP_CAST, .a = x, .type = KIND(AUK_TEXT)}, &y));
+                return sql_node(p, (ins){.op = OP_SUBSTRING, .a = y, .val = starts[k], .length = sizes[k]}, out);
+            }
+            return fail(p, AUK_BINDING, "supported strftime patterns are %Y-%m-%d, %Y-%m, %Y, %m and %d");
+        }
+#endif
         if (word(t, "substring") || word(t, "substr")) {
             p->at += 2;
             TRY(sql_expr(p, 1, depth + 1, &x));
@@ -506,6 +534,9 @@ auk_status sql_primary(parser *p, int depth, uint16_t *out) {
                  : word(t, "cast") || word(t, "date") ? OP_CAST
                  : word(t, "year") || extract         ? OP_YEAR
                                                       : 0;
+#ifdef AUK_AGENT
+        if (!op && ag_active()) ag_issue("UNSUPPORTED_FUNCTION", t, NULL, NULL, NULL);
+#endif
         if (!op) return fail(p, AUK_BINDING, "unsupported function");
         p->at += 2;
         dtype dest = KIND(AUK_BIGINT);
@@ -604,6 +635,16 @@ auk_status sql_primary(parser *p, int depth, uint16_t *out) {
         auk_status rc = correlated_alias(p, col, depth, out);
         if (rc != AUK_BINDING || before != p->plan->nodes) return rc;
     }
+#ifdef AUK_AGENT
+    if (ag_active()) {
+        /* A placeholder allows independent SELECT items to bind. An
+         * agent request with diagnostics never executes its program. */
+        unsigned ref = p->s->left;
+        ag_issue("UNKNOWN_COLUMN", p->tokens[p->at - 1], r_fields(p->plan, ref), r_fields(p->plan, p->s->right),
+                 ref && ref < R_SOURCE && !p->s->right ? p->plan->refs[ref - 1].name : NULL);
+        return sql_node(p, (ins){.op = OP_LIT, .missing = 1}, out);
+    }
+#endif
     if (duck(p) && !*prefix)
         return fail(p, AUK_BINDING,
                     r_detail(p->s->left

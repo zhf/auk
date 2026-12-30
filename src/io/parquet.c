@@ -220,7 +220,7 @@ static auk_status read_column(const pq_record *chunk, parquet_file *file, int co
     if (!dict_only && (data < offset || data - offset >= size || (meta.type[11] && data == offset)))
         return AUK_INPUT;
     if (skip_payload) return AUK_OK;
-    if (size > MAX_CHUNK) return AUK_RESOURCE_LIMIT;
+    if (size > AG_LIMIT(MAX_CHUNK)) return AUK_RESOURCE_LIMIT;
     TRY(auk_reserve_bytes(&file->buffer, &file->capacity, size));
     if (!read_at(file->handle, offset, file->buffer, size)) return AUK_INPUT;
     return pq_decode_chunk((pq_span){file->buffer, size}, dict_only ? size : data - offset, codec == 1, optional,
@@ -407,7 +407,8 @@ static auk_status typed_field(pq_record *f, auk_field *field, pq_layout *t, bool
 static auk_status typed_group(parquet_file *file, typed_scan *scan, pq_span chunks, size_t count,
                                pq_layout *layout, bool *optional) {
     unsigned width = scan->schema->count;
-    if (count > MAX_ROWS || count * width > 32u * 1024u * 1024u) return AUK_RESOURCE_LIMIT;
+    if (count > MAX_ROWS || count * width > AG_LIMIT(256u * 1024u * 1024u) / sizeof(int64_t))
+        return AUK_RESOURCE_LIMIT;
     column_storage cols[AUK_FIELDS] = {0};
     void *pool = NULL;
     auk_status rc = AUK_OK;
@@ -492,7 +493,7 @@ static auk_status read_parquet(FILE *handle, typed_scan *scan, auk_input *input,
         return bad_file(error, "invalid Parquet magic or truncated file");
     size_t n = auk_le32(trailer);
     if (!n || n > (size_t)length - 12) return bad_file(error, "invalid Parquet footer length");
-    if (n > MAX_FOOTER) return AUK_RESOURCE_LIMIT;
+    if (n > AG_LIMIT(MAX_FOOTER)) return AUK_RESOURCE_LIMIT;
     parquet_file file = {.handle = handle, .data_end = (size_t)length - n - 8};
     uint8_t *metadata = malloc(n);
     if (!metadata) return AUK_NO_MEMORY;
@@ -587,7 +588,7 @@ auk_status auk_load_parquet_range(const char *path, size_t block_rows, int64_t l
 }
 
 auk_status r_parquet(const char *path, auk_schema *schema, visitor emit, void *state) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = AG_FILE(path);
     if (!f) return AUK_IO;
     typed_scan scan = {schema, emit, state};
     auk_status rc = read_parquet(f, &scan, NULL, NULL, NULL, NULL, NULL);

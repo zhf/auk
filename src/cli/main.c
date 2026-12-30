@@ -214,6 +214,12 @@ static int query(int argc, char **argv, const char *profile) {
 int r_cli(int argc, char **argv);
 
 int main(int argc, char **argv) {
+#ifdef AUK_AGENT
+    int agent_cli(int, char **);
+    if (argc >= 2 && (!strcmp(argv[1], "inspect") || !strcmp(argv[1], "sql") || !strcmp(argv[1], "policy") ||
+                      (!strcmp(argv[1], "help") && argc >= 3 && !strcmp(argv[2], "--agent"))))
+        return agent_cli(argc, argv);
+#endif
     if (argc >= 2 && (!strcmp(argv[1], "pack") || !strcmp(argv[1], "run") || !strcmp(argv[1], "compile")))
         return r_cli(argc, argv);
     int qpos = argc >= 4 && !strcmp(argv[1], "--dialect") ? 3 : 1;
@@ -245,7 +251,7 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "query") == 0) return query(argc, argv, NULL);
     if (argc >= 4 && !strcmp(argv[1], "--dialect") && !strcmp(argv[3], "query")) return query(argc, argv, argv[2]);
     bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
-    if (help) puts("Auk " AUK_VERSION "  " AUK_HOMEPAGE);
+    if (help) puts("Auk " AUK_VERSION "  " AUK_HOMEPAGE "\nAgent interface: auk help --agent");
     fputs("Usage: auk query --input FILE --sql SQL [--bind INTEGER ...] [--no-prune]\n"
           "       [--lookup FILE] [--format csv|parquet|auk] [--dialect native|duckdb|postgres]\n"
           "       [--amount-type bigint|double|boolean|text|date|timestamp] [--lookup-type TYPE]\n"

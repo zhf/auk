@@ -665,6 +665,7 @@ static auk_status consume(context *c) {
     bool pass;
     TRY(passes_terms(c, 0, &pass));
     if (!pass) return AUK_OK;
+    AG_CHECK(AG_MATCH, c->s);
     if (c->s->ngroup) {
         int col = c->width;
         for (int i = 0; i < c->s->ngroup; i++)
@@ -863,6 +864,7 @@ static auk_status add_frequency(context *c, int64_t key, int64_t n) {
 }
 static auk_status record_frequency(frequencies *f, int64_t key) {
     context *c = f->out;
+    AG_CHECK(AG_SCAN, c->s);
     c->x->work->stats.scanned++;
     if ((uint64_t)key >= COUNT_BINS) return add_frequency(c, key, 1);
     if (f->counts[key] == INT64_MAX) return AUK_OVERFLOW;
@@ -971,6 +973,7 @@ static auk_status flush_index(context *c) {
 static auk_status build_one(void *state, const cell *v) {
     context *c = state;
     cell key = v[c->s->rkey];
+    AG_CHECK(AG_SCAN, c->s);
     c->x->work->stats.scanned++;
     if (key.is_null && c->s->outer != R_FULL) return AUK_OK;
     if (!c->disk) return r_store_add(&c->right, v);
@@ -1192,6 +1195,9 @@ static auk_status track_right(context *c) {
     if (w->spill && bytes > r_available(w) / 4) {
         if (rows > INT64_MAX) return AUK_RESOURCE_LIMIT;
         c->seen_file = r_temp();
+#ifdef AUK_AGENT
+        if (ag_active()) TRY(ag_scratch(rows));
+#endif
         if (!c->seen_file || ftruncate(c->seen_file->fd, (off_t)rows)) return AUK_SPILL_IO;
         c->seen_file->length = rows;
         w->stats.join_bytes += rows;
@@ -1266,6 +1272,7 @@ static auk_status joined(void *state, const cell *row) {
         TRY(eval(c, c->on->predicate, &value));
         if (value.is_null || !value.as.i) return AUK_OK;
     }
+    AG_CHECK(AG_PAIR, c->s);
     c->matched = true;
     if (c->s->outer >= R_SEMI) return AUK_OK;
     if (c->s->outer == R_FULL) {
@@ -1283,6 +1290,7 @@ static auk_status joined(void *state, const cell *row) {
  * this cursor also works on a spool under a bounded spill budget. */
 static auk_status keep_right(void *state, const cell *v) {
     context *c = state;
+    AG_CHECK(AG_SCAN, c->s);
     c->x->work->stats.scanned++;
     return r_store_add(&c->right, v);
 }
@@ -1295,6 +1303,9 @@ static auk_status nested_probe(context *c) {
         if (rc || !row) break;
         memcpy(c->fields + c->left, row, c->right.width * sizeof(*row));
         c->right_id = it.position - 1;
+#ifdef AUK_AGENT
+        if (ag_active() && (rc = ag_event(AG_JOIN, c->s))) break;
+#endif
         rc = joined(c, row);
         if (rc || (c->matched && c->s->outer >= R_SEMI)) break;
     }
@@ -1305,6 +1316,10 @@ static auk_status nested_probe(context *c) {
 auk_status r_probe(void *state, const cell *v) {
     context *c = state;
     const stage *s = c->s;
+    AG_CHECK(AG_SCAN, c->s);
+#ifdef AUK_AGENT
+    if (ag_active()) ag_samples(s, v);
+#endif
     c->x->work->stats.scanned++;
     if (s->concat) {
         cell values[AUK_FIELDS];
@@ -1319,6 +1334,7 @@ auk_status r_probe(void *state, const cell *v) {
     }
     if (v != c->fields) memcpy(c->fields, v, c->left * sizeof(cell));
     if (!s->right) return consume(c);
+    AG_CHECK(AG_PROBE, s);
     cell key = v[s->lkey];
     /* A run of equal probes has the same immutable build row. Preserve
      * its grouping slot but repeat ON, WHERE and aggregate evaluation.
@@ -1341,6 +1357,7 @@ auk_status r_probe(void *state, const cell *v) {
         auk_disk_probe d = {0};
         bool first = true;
         while (c->disk || id) {
+            AG_CHECK(AG_JOIN, s);
             record_row *r = NULL;
             if (c->disk) {
                 int64_t pos;
@@ -1455,6 +1472,7 @@ static auk_status matched_row(void *state, const cell *fields) {
     const probe_state *probe = state;
     context *c = probe->stage;
     const scan_filter *f = probe->filter;
+    AG_CHECK(AG_SCAN, c->s);
     c->x->work->stats.scanned++;
     unsigned first = 0;
     if (f->seek && (f->seek->index || f->seek->data)) first = f->second && !fields[f->second - 1].is_null ? 2 : 1;

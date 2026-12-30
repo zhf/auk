@@ -22,6 +22,7 @@ The [Makefile](Makefile) lists the exact inputs for each executable and binding.
 | [src/storage](src/storage) | Single-table native snapshots, commit and recovery |
 | [src/catalog](src/catalog) | Named tables, SQL binding, join planning, saved programs and Arrow |
 | [src/exec](src/exec) | Execution, budgets, parallel workers, reduction, sorting and windows |
+| [src/agent](src/agent) | Read-only file discovery, host policy and bounded JSON for tools |
 | [src/cli](src/cli) | Argument handling and output for both executables |
 | [compat/duckdb](compat/duckdb) | C API and statement dispatch, [resident tables](compat/duckdb/tables) and [vector execution](compat/duckdb/vector) |
 | [bindings](bindings) | Private C interface and the Python and Node.js packages |
@@ -39,6 +40,20 @@ Run `make doctor` and, if needed, `make bootstrap`. Build with `make all runtime
 ```
 
 The first query prints an `answer` header followed by `42`. The second returns `9223372036854775808`. The [DuckDB catalog profile](docs/CATALOG.md#scalar-queries-and-profiles) widens integral sums to signed 128-bit HUGEINT. Native BIGINT sums keep their checked final conversion. Both profiles run entirely inside Auk.
+
+## Query files from an agent
+
+The [agent interface](docs/AGENT.md) discovers CSV and flat Parquet files in one host-selected directory. The new commands return bounded JSON with typed columns, exact result counts and explicit truncation. Try the included sales data.
+
+```sh
+AUK_AGENT_ROOT=examples ./build/auk inspect sales.csv
+AUK_AGENT_ROOT=examples ./build/auk sql \
+  "SELECT store, strftime(placed, '%Y-%m') AS month, SUM(price * units) AS revenue
+   FROM sales GROUP BY ALL ORDER BY store, month"
+./build/auk help --agent
+```
+
+Use `auk policy` to see the current limits. A host exposing this interface should control the environment and the command it runs. The ordinary `auk query` command retains its CSV contract.
 
 ## Write tables from Python and Node.js
 
@@ -448,6 +463,11 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | --- | --- |
 | `make doctor` | Report FTLC and the host platform |
 | `make bootstrap` | Verify or install the pinned compiler under `.tools/` |
+| `make agent-test` | Check host cancellation, source replacement and the JSON CLI contract |
+| `make agent-reference` | Repeat the agent stories with DuckDB and a Parquet fixture |
+| `make agent-lib` | Build the optional C agent interface with the host compiler |
+| `make agent-sanitize` | Run the agent tests under host AddressSanitizer and UBSan |
+| `make bench-agent` | Measure startup and raw CSV answers in fresh processes |
 | `make check` | FTLC version, C suites, concurrency, recovery, demos, fixtures, CLI tests and executable size |
 | `make duckdb-api-test` | FTLC adapter and C client tests without an external database |
 | `make import-sanitize` | Check CSV imports, width changes and result lifetimes with host ASan and UBSan |

@@ -95,6 +95,9 @@ auk_status auk_disk_finish(auk_disk_lookup *d) {
     while (d->buckets < d->count) d->buckets *= 2;
     uint64_t end = d->count * sizeof(disk_record) + d->buckets * sizeof(uint64_t);
     if (end > INT64_MAX) return AUK_RESOURCE_LIMIT;
+#ifdef AUK_AGENT
+    if (ag_active()) TRY(ag_scratch(d->buckets * sizeof(uint64_t)));
+#endif
     if (ftruncate(d->fd, (off_t)end)) return AUK_SPILL_IO;
 
     /* Buffer a contiguous slice of heads. Up to eight sequential passes

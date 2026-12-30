@@ -1,6 +1,7 @@
 #include "auk.h"
 #include "auk_catalog.h"
 #include "auk_arrow.h"
+#include "auk_agent.h"
 #include <type_traits>
 
 static_assert(std::is_standard_layout<auk_datum>::value);

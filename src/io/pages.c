@@ -1,4 +1,5 @@
 #include "parquet.h"
+#include "file.h"
 #include "types.h"
 #include <math.h>
 
@@ -157,7 +158,7 @@ static bool plain_slot(decoder *d, pq_span *data, size_t index, int64_t *v) {
         size_t n = auk_le32(data->p);
         pq_take(data, 4, NULL);
         if (n > data->n || !auk_valid_text((const char *)data->p, n)) return false;
-        d->error = auk_save_text(t->texts, (const char *)data->p, n, 256u * 1024u * 1024u, v);
+        d->error = auk_save_text(t->texts, (const char *)data->p, n, AG_LIMIT(256u * 1024u * 1024u), v);
         return d->error == AUK_OK && pq_take(data, n, NULL);
     }
     if (data->n < t->width) return false;
@@ -310,7 +311,7 @@ static auk_status read_pages(pq_span data, size_t data_offset, bool snappy, deco
                 (encoding != PLAIN && encoding != PLAIN_DICTIONARY))
                 return AUK_INPUT;
         } else if (offset < data_offset || count > d->remaining) return AUK_INPUT;
-        if (size > MAX_PAGE) return AUK_RESOURCE_LIMIT;
+        if (size > AG_LIMIT(MAX_PAGE)) return AUK_RESOURCE_LIMIT;
         pq_span payload;
         if (!pq_take(&data, compressed, &payload)) return AUK_INPUT;
         if (dict && chunk_size - data.n != data_offset) return AUK_INPUT;
@@ -343,7 +344,7 @@ static auk_status read_pages(pq_span data, size_t data_offset, bool snappy, deco
             d->dictionary = payload;
             *owned_dict = buffer;
             if (d->layout) {
-                if (!d->layout->physical || count > MAX_PAGE / sizeof(int64_t)) return AUK_INPUT;
+                if (!d->layout->physical || count > AG_LIMIT(MAX_PAGE) / sizeof(int64_t)) return AUK_INPUT;
                 d->entries = calloc(count ? count : 1, sizeof(int64_t));
                 if (!d->entries) return AUK_NO_MEMORY;
                 d->entries_count = count;

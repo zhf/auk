@@ -59,5 +59,8 @@ static auk_status transfer(int fd, uint64_t pos, uint8_t *dst, const uint8_t *sr
 
 auk_status auk_read_at(int fd, uint64_t pos, void *dst, size_t n) { return transfer(fd, pos, dst, NULL, n); }
 auk_status auk_write_at(int fd, uint64_t pos, const void *src, size_t n) {
+#ifdef AUK_AGENT
+    if (ag_active() && ag_scratch(n)) return AUK_RESOURCE_LIMIT;
+#endif
     return transfer(fd, pos, NULL, src, n);
 }

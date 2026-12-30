@@ -1,6 +1,7 @@
 #ifndef AUK_FILE_H
 #define AUK_FILE_H
 #include "auk.h"
+#include "agent/hooks.h"
 
 /* Both snapshots and Parquet store little-endian integers in byte spans. */
 static inline uint32_t auk_le32(const uint8_t *p) {

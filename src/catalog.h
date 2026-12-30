@@ -28,7 +28,7 @@ typedef struct {
     char name[AUK_NAME];
     auk_schema schema;
 } relation;
-typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED } source_kind;
+typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED, R_META } source_kind;
 typedef struct {
     uint64_t length;
     size_t buffered;
@@ -67,13 +67,21 @@ struct auk_catalog {
     int n, macro_count;
     r_macro macros[R_MACROS];
     unsigned workers;
+#ifdef AUK_AGENT
+    source entries[R_TABLES + 2]; /* Space for the virtual metadata tables. */
+#else
     source entries[R_TABLES];
+#endif
 };
 void r_remove_source(auk_catalog *catalog, size_t slot);
 source *r_find(const auk_catalog *, const char *);
 auk_status r_register(auk_catalog *, const char *, source *);
 unsigned r_csv_split(const source *, unsigned, uint64_t *, visitor, void *, size_t);
 auk_status r_csv_range(const source *, uint64_t, uint64_t, visitor, void *);
+#ifdef AUK_AGENT
+void ag_samples(const void *, const cell *);
+auk_status ag_metadata(const source *, visitor, void *);
+#endif
 auk_status r_scan(const source *, visitor, void *, auk_error *, const scan_filter *);
 auk_status r_parquet(const char *, auk_schema *, visitor, void *);
 auk_status r_scan_arrow(const source *, visitor, void *);

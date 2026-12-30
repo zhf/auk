@@ -229,6 +229,9 @@ static auk_status parse_span(dtype t, const char *p, size_t n, cell *out) {
         if (n > AUK_MAX_TEXT) return AUK_RESOURCE_LIMIT;
         out->as.text = p;
         out->length = (uint32_t)n;
+#ifdef AUK_AGENT
+        if (ag_active()) return auk_valid_utf8(p, n) ? AUK_OK : AUK_INPUT;
+#endif
         return auk_valid_text(p, n) ? AUK_OK : AUK_INPUT;
     case AUK_SMALLINT:
     case AUK_INTEGER:
@@ -300,7 +303,11 @@ source *r_find(const auk_catalog *c, const char *name) {
 }
 auk_status r_register(auk_catalog *c, const char *name, source *s) {
     if (!c || !name || !name_ok(name) || r_find(c, name) || !r_schema(&s->spec.schema, true)) return AUK_BINDING;
+#ifdef AUK_AGENT
+    if (c->n >= R_TABLES + (s->kind == R_META ? 2 : 0)) return AUK_RESOURCE_LIMIT;
+#else
     if (c->n == R_TABLES) return AUK_RESOURCE_LIMIT;
+#endif
     strcpy(s->spec.name, name);
     c->entries[c->n++] = *s;
     return AUK_OK;
@@ -363,6 +370,9 @@ typedef struct {
     bool missing[AUK_FIELDS];
     unsigned fields;
     bool bounded;
+#ifdef AUK_AGENT
+    bool allow_nul;
+#endif
 } csv;
 enum { CSV_BLOCK = 65536 };
 _Static_assert(CSV_BLOCK <= AUK_MAX_TEXT, "borrowed fields must fit the text limit");
@@ -378,6 +388,11 @@ static inline int csv_byte(FILE *f, csv *r) {
 }
 
 static auk_status csv_record(FILE *f, csv *r) {
+#ifdef AUK_AGENT
+    const bool allow_nul = r->allow_nul;
+#else
+    const bool allow_nul = false;
+#endif
     r->n = 0;
     r->fields = 0;
     int ch = csv_byte(f, r);
@@ -392,10 +407,11 @@ static auk_status csv_record(FILE *f, csv *r) {
                 ch = csv_byte(f, r);
                 if (ch != '"') break;
             } else if (!quoted && (ch == ',' || ch == '\r' || ch == '\n' || ch == EOF)) break;
-            else if (ch == EOF || ch == 0 || ch == '"') return AUK_INPUT;
+            else if (ch == EOF || (!ch && !allow_nul) || ch == '"') return AUK_INPUT;
             if (r->n - start >= AUK_MAX_TEXT) return AUK_RESOURCE_LIMIT;
             if (r->n + 1 >= r->cap) {
                 size_t cap = r->cap ? 2 * r->cap : 256;
+                if (cap > AG_LIMIT(SIZE_MAX)) return AUK_RESOURCE_LIMIT;
                 char *p = realloc(r->buf, cap);
                 if (!p) return AUK_NO_MEMORY;
                 r->buf = p;
@@ -407,6 +423,7 @@ static auk_status csv_record(FILE *f, csv *r) {
         r->length[r->fields] = r->n - start;
         r->missing[r->fields++] = !quoted && start == r->n;
         if (r->n == r->cap) {
+            if (r->cap + 256 > AG_LIMIT(SIZE_MAX)) return AUK_RESOURCE_LIMIT;
             char *p = realloc(r->buf, r->cap + 256);
             if (!p) return AUK_NO_MEMORY;
             r->buf = p;
@@ -551,6 +568,9 @@ static bool csv_slices(csv *r, const auk_schema *s, cell *values) {
 
 static auk_status csv_rows(FILE *f, const auk_schema *s, visitor emit, void *ctx, csv *r, auk_error *e,
                             size_t limit) {
+#ifdef AUK_AGENT
+    r->allow_nul = ag_active();
+#endif
     for (size_t n = 2;; ++n) {
         cell values[AUK_FIELDS];
         if (!csv_slices(r, s, values)) {
@@ -695,7 +715,7 @@ auk_status auk_catalog_file(auk_catalog *c, const char *name, const char *path, 
         s.kind = R_PARQUET;
         rc = r_parquet(path, &s.spec.schema, NULL, NULL);
     } else {
-        FILE *f = fopen(path, "rb");
+        FILE *f = AG_FILE(path);
         if (!f) return AUK_IO;
         if (!types && suffix(path, ".aukpack")) {
             pack_header h;
@@ -784,6 +804,9 @@ static auk_status segment(void *state, const auk_table *t) {
     return scan_pair(t, scan->emit, scan->context, scan->filter);
 }
 auk_status r_scan(const source *s, visitor emit, void *ctx, auk_error *e, const scan_filter *filter) {
+#ifdef AUK_AGENT
+    if (s->kind == R_META) return ag_metadata(s, emit, ctx);
+#endif
     if (s->kind == R_DB) {
         pair_scan scan = {emit, ctx, filter};
         return auk_visit_reader(s->reader, segment, &scan);
@@ -796,7 +819,7 @@ auk_status r_scan(const source *s, visitor emit, void *ctx, auk_error *e, const 
         auk_schema expected = s->spec.schema;
         return r_parquet(s->path, &expected, emit, ctx);
     }
-    FILE *f = fopen(s->path, "rb");
+    FILE *f = AG_FILE(s->path);
     if (!f) return AUK_IO;
     csv r = {0};
     auk_status rc =

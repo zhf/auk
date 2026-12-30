@@ -463,6 +463,7 @@ static auk_status store_record(row_store *s, record_row *r) {
     return AUK_OK;
 }
 auk_status r_store_add(row_store *s, const cell *v) {
+    AG_CHECK(AG_WORK, NULL);
     workspace *w = s->work;
     if (s->count == UINT64_MAX) return AUK_OVERFLOW;
     record_row *r = NULL;
@@ -607,6 +608,7 @@ void r_end_iter(row_iter *it) {
     it->owned = NULL;
 }
 auk_status r_next(row_iter *it, const cell **out) {
+    AG_CHECK(AG_POLL, NULL);
     const row_store *s = it->store;
     *out = NULL;
     while (it->position < s->count && it->emitted < s->limit) {

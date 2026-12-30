@@ -1,5 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "catalog/parser.h"
+#ifdef AUK_AGENT
+#include "agent/agent.h"
+#endif
 
 auk_status sql_lex(parser *p) {
     const char *cursor = p->sql, *end = cursor + strlen(cursor);
@@ -100,6 +103,13 @@ auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
         TRY(sql_nested(p, false, true, id));
     } else {
         TRY(sql_name(p, n));
+#ifdef AUK_AGENT
+        if (ag_active() && !strcasecmp(n, "information_schema") && pop(p, '.')) {
+            if (take(p, "tables")) strcpy(n, "information_schema.tables");
+            else if (take(p, "columns")) strcpy(n, "information_schema.columns");
+            else return fail(p, AUK_BINDING, "expected information_schema.tables or information_schema.columns");
+        }
+#endif
         for (int i = p->ctes - 1; i >= 0; i--)
             if (!strcasecmp(n, p->cte[i])) {
                 *id = (uint16_t)(R_SOURCE + p->result[i]);
@@ -112,6 +122,9 @@ auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
             if (!s) {
                 if (p->inside_cte && p->ctes < R_STAGES && !strcasecmp(n, p->cte[p->ctes]))
                     return fail(p, AUK_BINDING, "Circular reference to CTE");
+#ifdef AUK_AGENT
+                if (ag_active()) ag_issue("UNKNOWN_TABLE", p->tokens[p->at - 1], NULL, NULL, NULL);
+#endif
                 return duck(p) ? fail(p, AUK_CATALOG_ERROR, r_detail("Table with name %s does not exist!", n))
                                : fail(p, AUK_BINDING, "unknown table");
             }
@@ -511,7 +524,26 @@ static auk_status select_part(parser *p) {
     }
     if (take(p, "group")) {
         NEED(take(p, "by"), "expected BY");
-        do { TRY(group_term(p)); } while (pop(p, ','));
+#ifdef AUK_AGENT
+        if (ag_active() && take(p, "all")) {
+            bool contains[R_NODES + 1] = {0}, fields[R_NODES + 1] = {0};
+            for (unsigned i = s->lo; i <= p->plan->nodes; i++) {
+                const ins *x = p->plan->code + i;
+                contains[i] = r_agg_op(x->op) || contains[x->a] || contains[x->b] || contains[x->c];
+                fields[i] = x->op == OP_FIELD || fields[x->a] || fields[x->b] || fields[x->c];
+            }
+            for (unsigned i = 0; i < s->schema.count; i++) {
+                unsigned id = s->values[i];
+                const ins *x = p->plan->code + id;
+                if (contains[id] || !fields[id]) continue;
+                if (s->ngroup >= R_KEYS) return AUK_RESOURCE_LIMIT;
+                if (x->op == OP_FIELD) s->groups[s->ngroup] = (uint8_t)x->val;
+                else p->plan->options[s - p->plan->steps].group[s->ngroup] = id;
+                s->ngroup++;
+            }
+        } else
+#endif
+            do { TRY(group_term(p)); } while (pop(p, ','));
     }
     if (take(p, "having")) {
         p->having = true;

@@ -23,7 +23,10 @@ CATALOG := src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c \
            $(addprefix src/exec/,sort.c group.c aggregate.c reduce.c window.c run.c query.c parallel.c) src/catalog/arrow.c
 RUNTIME := $(RANGE) $(INPUT) $(STORAGE) $(TEMP) $(PARQUET) $(CATALOG)
 COMPILER := src/catalog/compile.c src/catalog/expressions.c src/catalog/joins.c
-APP := src/cli/main.c src/cli/commands.c src/cli/catalog_cli.c
+AGENT := $(addprefix src/agent/,request.c inputs.c output.c query.c)
+APP := src/cli/main.c src/cli/commands.c src/cli/catalog_cli.c src/cli/agent.c $(AGENT)
+CLI_SRC := $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
+AGENT_SRC := $(RUNTIME) $(COMPILER) $(AGENT)
 HEADERS := $(wildcard include/*.h src/*.h src/*/*.h)
 
 DC_DIR := compat/duckdb
@@ -57,7 +60,7 @@ API_BENCH := duckdb batch numeric text order analytics
 CORE_BINS := $(addsuffix -test,$(CORE_TESTS))
 API_BINS := $(addprefix duckdb-,$(API_TESTS))
 BENCH_BINS := $(addprefix bench-,$(addsuffix -api,$(API_BENCH)))
-FT_PROGRAMS := auk auk-runtime $(CORE_BINS) storage-fault range-bench readers files storage-write \
+FT_PROGRAMS := auk agent-policy auk-runtime $(CORE_BINS) storage-fault range-bench readers files storage-write \
                open-direct open-sql growth conformance-probe duckdb-example duckdb-appender \
                $(API_BINS) duckdb-lifetime $(BENCH_BINS) bench-appender-api text-memory \
                tpch-client session-test catalog-fault concurrent bench-transactions
@@ -70,7 +73,9 @@ $(FT_TARGETS): | $(OUT)
 $(HOST_TARGETS): | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -pthread $(DC_INC) -o $@ $^ -lm
 
-$(OUT)/auk: $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
+$(OUT)/auk $(OUT)/agent-policy: DEFINES := -DAUK_AGENT
+$(OUT)/agent-policy: $(AGENT_SRC) tests/agent/policy.c
+$(OUT)/auk: $(CLI_SRC)
 $(OUT)/auk-runtime: $(RUNTIME) src/cli/catalog_cli.c
 $(OUT)/auk-runtime: DEFINES := -DAUK_RUNTIME
 $(OUT)/storage-fault $(OUT)/catalog-fault: DEFINES := -DAUK_STORAGE_TEST
@@ -108,10 +113,10 @@ $(OUT)/tpch-client: $(DC_SRC) bench/tpch_client.c
 $(OUT)/bench-transactions: $(DC_SRC) bench/transactions.c
 
 .PHONY: check test portable ubsan fixtures demo size sql-contract catalog-contract storage-contract
-check: doctor test demo fixtures sql-contract storage-contract conformance-test duckdb-api-test transaction-stress durability-test size
+check: doctor agent-test test demo fixtures sql-contract storage-contract conformance-test duckdb-api-test transaction-stress durability-test size
 ubsan:
 	@$(MAKE) OUT=$(OUT)/ubsan OPT="-O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined" \
-	    test sql-contract storage-contract duckdb-api-test transaction-stress durability-test
+	    test agent-test sql-contract storage-contract duckdb-api-test transaction-stress durability-test
 test: $(addprefix $(OUT)/,$(CORE_BINS))
 	@$(call run_core,test)
 portable: $(HOST_TARGETS)
@@ -142,6 +147,24 @@ catalog-contract: $(OUT)/auk $(OUT)/auk-runtime
 	    $(PYTHON) -B tests/$$suite.py $^; done
 storage-contract: $(OUT)/auk $(OUT)/storage-fault
 	@$(PYTHON) -B tests/storage_test.py $^
+
+.PHONY: agent-test agent-reference agent-lib bench-agent agent-sanitize
+AGENT_SAN := $(FLAGS) -pthread -DAUK_AGENT -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+agent-sanitize: | $(OUT)
+	@mkdir -p $(OUT)/agent-sanitize
+	@"$(HOST_CC)" $(AGENT_SAN) -o $(OUT)/agent-sanitize/auk $(CLI_SRC) -lm
+	@"$(HOST_CC)" $(AGENT_SAN) -o $(OUT)/agent-sanitize/agent-policy $(AGENT_SRC) tests/agent/policy.c -lm
+	@cd $(OUT)/agent-sanitize && ./agent-policy
+	@$(PYTHON) -B tests/agent/contract.py $(OUT)/agent-sanitize/auk
+bench-agent: $(OUT)/auk
+	@$(PYTHON) -B bench/agent.py $<
+agent-test: $(OUT)/auk $(OUT)/agent-policy
+	@cd $(OUT) && ./agent-policy
+	@$(PYTHON) -B tests/agent/contract.py $(OUT)/auk
+agent-reference: $(OUT)/auk
+	@$(BENCH_PYTHON) -B tests/agent/contract.py $(OUT)/auk --reference
+agent-lib: | $(OUT)
+	@"$(HOST_CC)" $(FLAGS) -O2 -pthread -DAUK_AGENT -fPIC -shared -o $(OUT)/libauk_agent.so $(AGENT_SRC) -lm
 
 headers: | $(OUT)
 	@"$(HOST_CXX)" -I include -std=c++17 -Wall -Wextra -Werror -fsyntax-only tests/public_headers.cc
