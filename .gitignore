@@ -1,0 +1,38 @@
+# Build products and the local FTLC installation
+/build/
+/.tools/
+*.o
+*.a
+*.dylib
+*.so
+*.node
+*.dSYM/
+
+# Local environments, dependencies and package output
+.venv/
+local/
+__pycache__/
+*.py[cod]
+*.egg-info/
+node_modules/
+/bindings/*/build/
+/bindings/*/dist/
+.env
+.env.local
+
+# Private design notes, milestone logs and agent instructions
+/AGENTS.md
+/docs/AGENT_FIRST.md
+/docs/ARCHITECTURE.md
+/docs/STATUS.md
+/docs/M[0-9]*.md
+
+# Internal reports and runner notes. Keep the public SQL contract,
+# benchmark drivers, reference licenses and checked test baselines.
+/bench/**/*.md
+/bench/*.csv
+/bench/reference/results/
+/tests/*/README.md
+
+# macOS metadata
+.DS_Store
