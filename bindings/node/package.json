@@ -1,0 +1,11 @@
+{
+  "name": "tealdb",
+  "version": "VERSION",
+  "description": "Embedded Teal analytical database for Node.js",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["engine", "common", "native.c", "build.js", "index.js", "index.d.ts", "README.md"],
+  "engines": {"node": ">=18"},
+  "scripts": {"install": "node build.js"},
+  "os": ["darwin", "linux"]
+}

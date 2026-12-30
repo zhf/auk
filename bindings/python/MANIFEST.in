@@ -1,0 +1,3 @@
+include VERSION
+recursive-include engine *.h *.c sources.txt DUCKDB-LICENSE
+recursive-include common *.h *.c
