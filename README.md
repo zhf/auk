@@ -534,3 +534,9 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 Use `make bench` to time the range kernel, `make bench-sql` for SQL preparation and repeated execution, and `make bench-readers` for concurrent readers. The optional [DuckDB reference tools](bench/reference/) have their own [dependencies](bench/reference/requirements.txt).
 
 The catalog streams native reads. The original snapshot API still materializes its table. See the [compatibility guide](docs/COMPATIBILITY.md) for supported SQL, transaction semantics and write limitations.
+
+## License
+
+Copyright (c) 2026 Nexushubs Software. Auk is released under the [MIT License](LICENSE).
+
+The DuckDB compatibility declarations and upstream test cases retain their [original license and copyright notices](compat/duckdb/DUCKDB-LICENSE).

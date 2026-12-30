@@ -12,6 +12,7 @@ def assemble(root, language, sources):
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copytree(Path("bindings") / language, folder, dirs_exist_ok=True)
     shutil.copytree(Path("bindings/common"), folder / "common", dirs_exist_ok=True)
+    shutil.copy2("LICENSE", folder / "LICENSE")
     engine = folder / "engine"
     # A source move must not leave old translation units in the tarball.
     if (engine / "sources.txt").is_file():

@@ -39,6 +39,7 @@ def main(out, shared):
             (folder / name).mkdir(parents=True)
         for name in ("duckdb.h", "auk_duckdb.h"):
             shutil.copy2(source / name, folder / "include")
+        shutil.copy2("LICENSE", folder / "LICENSE")
         for name in ("README.md", "DUCKDB-LICENSE"):
             shutil.copy2(source / name, folder)
         shutil.copy2("examples/duckdb_client.c", folder / "examples")

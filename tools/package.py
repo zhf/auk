@@ -87,6 +87,7 @@ def main(dest):
         runtime=Path(scratch)/("auk-runtime-"+suffix)
         (runtime/"bin").mkdir(parents=True)
         (runtime/"examples").mkdir()
+        shutil.copy2("LICENSE", runtime/"LICENSE")
         shutil.copy2(dest/"auk-runtime",runtime/"bin"/"auk-runtime")
         flags=[]
         for table,types in [("sales","bigint,bigint,date,decimal(12,2),bigint"),("stores","bigint,text")]:

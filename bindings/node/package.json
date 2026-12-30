@@ -1,11 +1,12 @@
 {
   "name": "aukdb",
   "homepage": "https://aukdb.com",
+  "license": "MIT",
   "version": "VERSION",
   "description": "Embedded Auk analytical database for Node.js",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["engine", "common", "native.c", "build.js", "index.js", "index.d.ts", "README.md"],
+  "files": ["engine", "common", "native.c", "build.js", "index.js", "index.d.ts", "README.md", "LICENSE"],
   "engines": {"node": ">=18"},
   "scripts": {"install": "node build.js"},
   "os": ["darwin", "linux"]

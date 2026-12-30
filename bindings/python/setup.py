@@ -10,7 +10,8 @@ setup(
     description="Embedded Auk analytical database",
     packages=["aukdb"],
     package_data={"aukdb": ["py.typed", "*.pyi"]},
-    license_files=["engine/compat/duckdb/DUCKDB-LICENSE"],
+    license="MIT",
+    license_files=["LICENSE", "engine/compat/duckdb/DUCKDB-LICENSE"],
     ext_modules=[
         Extension(
             "aukdb._native",
