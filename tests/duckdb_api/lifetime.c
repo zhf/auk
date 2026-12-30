@@ -461,9 +461,10 @@ static void parallel_import(const char *bulk, const char *bad, const char *split
             /* The end of one detail and the start of the next contain
              * tail"item. They must never match a single LIKE pattern. */
             const char *patterns[] = {"%tail\"item%", "%item,0%detail%", "%item,00000%detail%",
-                                      "%item,0%_x%",  "%item,0%",        "%item,0%detail%"};
-            const int expected[] = {0, 31999, 10, 0, 31999, 1};
-            for (int j = 0; j < 6; j++) {
+                                      "%item,0%_x%",  "%item,0%",        "%item,0%detail%",
+                                      "%detail%item%", "%item%tem%",     "%item%detail%X%"};
+            const int expected[] = {0, 31999, 10, 0, 31999, 1, 0, 0, 0};
+            for (size_t j = 0; j < sizeof(patterns) / sizeof(patterns[0]); j++) {
                 char sql[512];
                 snprintf(sql, sizeof(sql),
                          "SELECT SUM(matches) FROM (SELECT key_id,COUNT(id) AS matches "
@@ -596,6 +597,18 @@ static void mixed_widths(const char *path) {
     OK(duckdb_query(c, "SELECT COUNT(*), SUM(id)::BIGINT FROM t WHERE num >= -2147483649 AND num < 2147483649", &r));
     CHECK(duckdb_value_int64(&r, 0, 0) == 32765);
     CHECK(duckdb_value_int64(&r, 1, 0) == 32768 * 32767 / 2 - 440 - 20001 - 28666);
+    duckdb_destroy_result(&r);
+    /* Test half-open cuts over compact blocks and the one promoted price
+     * block. The first bound is outside the signed 32-bit domain. */
+    OK(duckdb_query(c, "SELECT id FROM t WHERE price>=-21474836.49 AND price<1.25", &r));
+    CHECK(duckdb_row_count(&r) == 1 && duckdb_value_int64(&r, 0, 0) == 513);
+    duckdb_destroy_result(&r);
+    OK(duckdb_query(c, "SELECT id FROM t WHERE price>=1.25 AND price<1.26", &r));
+    CHECK(duckdb_row_count(&r) == 32767);
+    CHECK(duckdb_value_int64(&r, 0, 512) == 512 && duckdb_value_int64(&r, 0, 513) == 514);
+    duckdb_destroy_result(&r);
+    OK(duckdb_query(c, "SELECT id FROM t WHERE placed>=DATE '2000-02-28' AND placed<DATE '2000-02-29'", &r));
+    CHECK(duckdb_row_count(&r) == 0);
     duckdb_destroy_result(&r);
     OK(duckdb_query(c, "SELECT t.id,labels.detail FROM t JOIN labels ON t.id=labels.id ORDER BY t.id", &r));
     CHECK(duckdb_row_count(&r) == 32768);

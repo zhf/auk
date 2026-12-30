@@ -112,6 +112,14 @@ void dc_prepare_guard(dc_guard *g, const input_filter *f, int first, const colum
             test->a = test->b;
             test->b = tmp;
         }
+        /* Adjacent bounds on one signed slot have the same NULL result.
+         * Keep the original comparisons to preserve inclusive endpoints. */
+        if (n->op == OP_AND) {
+            const dc_test *lo = g->tests + test->a, *hi = g->tests + test->b;
+            test->simple = lo->simple && hi->simple && lo->op->op == OP_GE &&
+                           (hi->op->op == OP_LT || hi->op->op == OP_LE) && lo->a == hi->a && lo->b < 0 &&
+                           hi->b < 0 && !lo->bound.is_null && !hi->bound.is_null && !lo->invert && !hi->invert;
+        }
         if (n->op == OP_AND || n->op == OP_OR) continue;
         dtype a = g->p->code[n->a].type, b = g->p->code[n->b].type;
         /* Compile a literal bounded by two % wildcards once per scan. */
@@ -181,6 +189,13 @@ bool dc_like_block(const dc_guard *g, const column_store *t, const dc_block *blo
     const char *bytes = (const char *)col->pool->bytes;
     const uint32_t *ends = col->data;
     uint32_t n = ends[block->count - 1], pos = 0;
+    /* For %literal% and %literal%literal%, the first occurrence leaves
+     * the longest possible suffix. Never search beyond this row. The
+     * full matcher still handles underscores, anchors and other forms. */
+    const char *suffix = test->bound.as.text + 2 + test->literal;
+    size_t tail = test->bound.length - 2 - test->literal;
+    bool contains =
+        tail >= 3 && suffix[tail - 1] == '%' && !memchr(suffix, '%', tail - 1) && !memchr(suffix, '_', tail - 1);
     size_t row = 0;
     while (pos < n) {
         cell rest = {.as.text = bytes + pos, .length = n - pos};
@@ -190,7 +205,11 @@ bool dc_like_block(const dc_guard *g, const column_store *t, const dc_block *blo
         pos = end - test->literal;
         while (ends[row] <= pos) ++row;
         if (end <= ends[row]) {
-            keep[row] = dc_accept(g, g->root, t, block->columns, row);
+            if (!tail) keep[row] = !test->invert;
+            else if (contains) {
+                cell after = {.as.text = hit, .length = ends[row] - end};
+                keep[row] = (find_literal(after, suffix, (uint32_t)tail - 1) != NULL) != test->invert;
+            } else keep[row] = dc_accept(g, g->root, t, block->columns, row);
             pos = ends[row];
         } else ++pos;
     }
@@ -206,6 +225,13 @@ bool dc_accept(const dc_guard *g, int id, const column_store *t, const dc_column
         uint64_t bit = (uint64_t)dc_number(col, i) - (uint64_t)term->bound.as.i;
         return bit < 64 && ((term->mask >> bit) & 1);
     }
+    if (n->op == OP_AND && term->simple) {
+        const dc_test *lo = g->tests + term->a, *hi = g->tests + term->b;
+        const dc_column *col = cols + lo->a;
+        if (col->index.has_null && !present(col, i)) return !g->exact;
+        int64_t x = dc_number(col, i);
+        return x >= lo->bound.as.i && (hi->op->op == OP_LE ? x <= hi->bound.as.i : x < hi->bound.as.i);
+    }
     if (n->op == OP_AND) return dc_accept(g, term->a, t, cols, i) && dc_accept(g, term->b, t, cols, i);
     if (n->op == OP_OR) return dc_accept(g, term->a, t, cols, i) || dc_accept(g, term->b, t, cols, i);
     if (term->coded) {
@@ -214,12 +240,27 @@ bool dc_accept(const dc_guard *g, int id, const column_store *t, const dc_column
         bool same = dc_code(col, i) == term->word;
         return (same == (n->op == OP_EQ)) != term->invert;
     }
+    /* For exact integer, date and same-scale decimal comparisons the
+     * guard has already proved that both operands use signed slots. */
+    if (term->simple) {
+        const dc_column *left = cols + term->a;
+        if (left->index.has_null && !present(left, i)) return !g->exact;
+        int64_t rhs;
+        if (term->b < 0) {
+            if (term->bound.is_null) return !g->exact;
+            rhs = term->bound.as.i;
+        } else {
+            const dc_column *right = cols + term->b;
+            if (right->index.has_null && !present(right, i)) return !g->exact;
+            rhs = dc_number(right, i);
+        }
+        return dc_compare_i64(n->op, dc_number(left, i), rhs) != term->invert;
+    }
     cell a = dc_read(t, cols + term->a, term->a, i);
     cell b = term->b < 0 ? term->bound : dc_read(t, cols + term->b, term->b, i);
     /* An unknown partial predicate can still require a later expression
      * to run. For a complete predicate only TRUE reaches the join. */
     if (a.is_null || b.is_null) return !g->exact;
-    if (term->simple) return dc_compare_i64(n->op, a.as.i, b.as.i) != term->invert;
     cell result;
     char scratch[R_SCRATCH];
     r_eval_op(g->p, n, a, b, &result, scratch);

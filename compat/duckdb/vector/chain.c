@@ -501,11 +501,25 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
         size_t matches = 0;
         uint32_t *primary = ids + first * DC_LANES;
         if (direct) {
-            while (i < block->count && matches < DC_LANES) {
-                uint32_t id = lookup_row(lead, block, i);
-                primary[matches] = id;
-                rows[matches] = (uint16_t)i++;
-                matches += id != 0;
+            /* The block bounds prove every dense subscript is in range.
+             * A zero entry still rejects a missing or filtered key. */
+            const dc_column *keys = block->columns + lead->field;
+            const teal_block *range = &keys->index;
+            if (lead->heads && range->has_key && !range->has_null &&
+                (uint64_t)range->min - lead->base < lead->size && (uint64_t)range->max - lead->base < lead->size) {
+                while (i < block->count && matches < DC_LANES) {
+                    uint32_t id = lead->heads[(uint64_t)dc_number(keys, i) - lead->base];
+                    primary[matches] = id;
+                    rows[matches] = (uint16_t)i++;
+                    matches += id != 0;
+                }
+            } else {
+                while (i < block->count && matches < DC_LANES) {
+                    uint32_t id = lookup_row(lead, block, i);
+                    primary[matches] = id;
+                    rows[matches] = (uint16_t)i++;
+                    matches += id != 0;
+                }
             }
         }
         size_t next = direct ? 0 : i;

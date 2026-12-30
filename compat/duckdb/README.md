@@ -130,6 +130,8 @@ The catalog compiler accepts connected comma joins with WHERE equality keys. Exp
 
 Resident integer joins can index row locations in immutable column blocks and read only referenced fields. A missing key can eliminate a probe before the remaining fields are read. Dense key ranges use direct offsets. Sparse keys use hash buckets and verify collisions. Duplicates retain input order.
 
+For a filtered unique index, Teal can reuse the original row locations and allocate one byte per key slot to mark eligible rows. The selection belongs to one execution. Rebinding a parameter builds a new selection. A multi-table join can omit individual bounds checks when a block has no NULL keys and both endpoints lie inside the lookup range. Missing keys within that range still reject the row.
+
 The [predicate evaluator](vector/predicate.c) can test local conditions before an inner join. For an OR, every branch must imply a restriction on the same input. Partial tests keep UNKNOWN candidates and the executor evaluates the original WHERE on surviving rows. Expressions that could raise errors restrict how far predicates can move. A right-only ON condition can filter a batch join’s build input when the entire condition is supported. This preserves NULL extension for unmatched left rows.
 
 When a grouped inner join probes a unique index with repeated adjacent keys, Teal can reuse the build row and group slot if every grouping key comes from that row. ON, WHERE and aggregate arguments still run for each probe. An eligible count over a filtered join can search a packed text block for a required literal between percent wildcards. It checks row boundaries and evaluates the full LIKE pattern for candidate rows.
@@ -190,6 +192,8 @@ A repeated primary key on an indexed leaf can use a second equality against the 
 The first GROUP BY field can identify a whole group if it is a unique build key, or a probe key matched to one, and determines every remaining grouping field. Teal can recover dependent fields from the joined rows during final projection. For a bounded result ordered first by an aggregate, the heap can reject a strictly worse group before reading its other fields. Ties still use the complete list of sort keys. The aggregate still undergoes final conversion, including overflow checks. This optimization requires direct fields for the remaining outputs and no HAVING clause.
 
 A non-null ascending integer grouping key on the probe input permits contiguous group storage and a merge of equal keys across worker boundaries. Unsorted inputs can still use ordinary group maps. These optimizations leave the saved-plan representation intact.
+
+When a single consumer groups by a subquery's count and computes `COUNT(*)`, Teal can feed group counts directly into the outer aggregation. It stores frequencies for counts from 0 through 255 in a fixed array and uses the ordinary group map for larger counts. This includes zero counts from unmatched rows in a left join with `COUNT(right_column)`. Shared subqueries and inputs with ordering, limits, DISTINCT or HAVING retain their usual execution paths.
 
 ## Text dictionaries
 

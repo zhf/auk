@@ -641,6 +641,13 @@ typedef struct {
     uint32_t index, next;
 } location;
 
+/* A filtered unique index keeps its immutable row locators and owns
+ * one selection byte per key. Other lookups can use data for unrelated
+ * scratch, including the duplicate-run cache. */
+static inline const uint8_t *selected_keys(const correlation *idx) {
+    return idx->index && idx->unique ? idx->data : NULL;
+}
+
 /* An empty bucket proves that the following inner join cannot match.
  * Nonempty hash buckets still undergo the usual full key comparison. */
 static bool can_match(const correlation *idx, int field, const dc_column *cols, size_t i) {
@@ -649,7 +656,9 @@ static bool can_match(const correlation *idx, int field, const dc_column *cols, 
     if (key->index.has_null && !present(key, i)) return false;
     int64_t value = dc_number(key, i);
     size_t h = idx->dense ? (uint64_t)value - idx->base : teal_bucket(value, idx->mask);
-    return h <= idx->mask && idx->heads[h];
+    if (h > idx->mask) return false;
+    const uint8_t *keep = selected_keys(idx);
+    return keep ? keep[h] != 0 : idx->heads[h] != 0;
 }
 
 static inline bool possible(const scan_filter *f, const dc_column *cols, size_t i) {
@@ -673,7 +682,7 @@ typedef struct {
     const dc_guard *guard;
     const column_store *table;
     const scan_filter *filter;
-    uint32_t *heads;
+    uint8_t *keep;
     size_t begin, end;
 } index_job;
 
@@ -686,11 +695,22 @@ static void *select_keys(void *arg) {
     for (size_t k = job->begin; k < job->end; k++) {
         const dc_block *b = idx->dir[k].block;
         const dc_column *keys = b->columns + f->column;
+        /* The prepared code already accounts for an absent dictionary
+         * word. Nullable blocks still require the guard's UNKNOWN rules. */
+        const dc_test *test = job->guard->tests + job->guard->root;
+        if (!f->required && job->guard->root && test->coded && !test->bound.is_null &&
+            !b->columns[test->a].index.has_null) {
+            const dc_column *col = b->columns + test->a;
+            bool equal = (test->op->op == OP_EQ) != test->invert;
+            for (size_t i = 0; i < b->count; i++)
+                job->keep[(uint64_t)dc_number(keys, i) - idx->base] = (dc_code(col, i) == test->word) == equal;
+            continue;
+        }
         for (size_t i = 0; i < b->count; i++) {
             if (possible(f, b->columns, i) &&
                 (!job->guard->root || dc_accept(job->guard, job->guard->root, job->table, b->columns, i))) {
                 size_t h = (uint64_t)dc_number(keys, i) - idx->base;
-                job->heads[h] = (uint32_t)(k * TEAL_DEFAULT_BLOCK_ROWS + i + 1);
+                job->keep[h] = 1;
             }
         }
     }
@@ -725,29 +745,26 @@ static bool indexed_seek(const column_store *t, const scan_filter *f, const dc_g
     correlation *seek = f->seek;
     if (guard->root || f->required) {
         if (idx->next) return false;
-        size_t bytes = idx->slots * sizeof(uint32_t);
+        size_t bytes = idx->slots;
         if (bytes > r_available(f->work) / 2) return false;
-        uint32_t *heads = r_reserve(f->work, bytes);
-        if (!heads) return false;
+        uint8_t *keep = r_reserve(f->work, bytes);
+        if (!keep) return false;
         unsigned n = f->workers > 1 && t->n >= 65536 ? f->workers : 1;
         index_job jobs[R_WORKERS];
         for (unsigned i = 0; i < n; i++)
-            jobs[i] = (index_job){idx, guard, t, f, heads, idx->blocks * i / n, idx->blocks * (i + 1) / n};
+            jobs[i] = (index_job){idx, guard, t, f, keep, idx->blocks * i / n, idx->blocks * (i + 1) / n};
         dc_parallel(n, select_keys, jobs, sizeof(*jobs));
-        seek->data = heads;
+        seek->data = keep;
         seek->bytes = bytes;
-        seek->heads = heads;
         f->stats->scanned += t->n;
-    } else {
-        seek->heads = idx->heads;
-        if (!f->join && !f->stop && idx->next && f->second && sizeof(probe_run) <= r_available(f->work) / 16) {
-            seek->data = r_reserve(f->work, sizeof(probe_run));
-            if (seek->data) {
-                seek->bytes = sizeof(probe_run);
-                seek->cached = true;
-            }
+    } else if (!f->join && !f->stop && idx->next && f->second && sizeof(probe_run) <= r_available(f->work) / 16) {
+        seek->data = r_reserve(f->work, sizeof(probe_run));
+        if (seek->data) {
+            seek->bytes = sizeof(probe_run);
+            seek->cached = true;
         }
     }
+    seek->heads = idx->heads;
     seek->index = idx;
     seek->unique = !idx->next;
     seek->table = t;
@@ -880,6 +897,8 @@ static teal_status seek_rows(const column_store *t, visitor emit, void *ctx, con
         const dc_index *idx = f->seek->index;
         uint64_t slot = (uint64_t)f->value - idx->base;
         if (slot >= idx->slots) return TEAL_OK;
+        const uint8_t *keep = selected_keys(f->seek);
+        if (keep && !keep[slot]) return TEAL_OK;
         uint32_t id = f->seek->heads[slot];
         probe_run *run = f->seek->cached && f->second && !f->stop ? f->seek->data : NULL;
         if (run && run->column == f->second && run->value == f->value) {
@@ -1150,7 +1169,12 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
                 size_t start = i;
                 const uint32_t *heads = early->heads;
                 uint64_t base_key = early->base;
-                while (i < b->count && !heads[(uint64_t)dc_number(probe, i) - base_key]) ++i;
+                const uint8_t *keep = selected_keys(early);
+                if (keep) {
+                    while (i < b->count && !keep[(uint64_t)dc_number(probe, i) - base_key]) ++i;
+                } else {
+                    while (i < b->count && !heads[(uint64_t)dc_number(probe, i) - base_key]) ++i;
+                }
                 f->stats->scanned += i - start;
                 if (i == b->count) break;
             }

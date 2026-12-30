@@ -509,8 +509,8 @@ static teal_status project(context *c) {
     const stage *s = c->s;
     cell result[R_WIDTH];
     if (c->forward) {
-        context *next = c->consumer;
-        cell *dest = c->forward == r_probe && !next->s->concat ? next->fields : result;
+        context *next = c->forward == r_probe ? c->consumer : NULL;
+        cell *dest = next && !next->s->concat ? next->fields : result;
         if (c->computed) {
             for (unsigned i = 0; i < s->schema.count; i++) TRY(eval(c, s->values[i], dest + i));
         } else {
@@ -726,6 +726,26 @@ static teal_status reduce_groups(context *c) {
     r_end_iter(&it);
     return rc;
 }
+/* A grouped COUNT always returns a non-NULL BIGINT. A single consumer
+ * computing COUNT(*) by this value needs only its frequency distribution.
+ * Exclude filters, computed keys, distinct states and additional aggregates. */
+static bool count_distribution(const context *c, const stage *input) {
+    const teal_program *p = c->x->p;
+    if (!input->ngroup || !c->compact || c->s->ngroup != 1 || c->s->right || c->s->filter ||
+        p->options[input - p->steps].parent || c->map.count != 1 || c->pending.width)
+        return false;
+    const ins *agg = p->code + c->map.ids[0];
+    if (agg->op != OP_COUNT || agg->a || agg->b || agg->val) return false;
+    unsigned count = input->values[c->s->groups[0]];
+    if (p->code[count].op != OP_COUNT || p->code[count].type.id != TEAL_BIGINT) return false;
+    for (int i = input->lo; i < input->hi; ++i) {
+        const ins *n = p->code + i;
+        if (n->op == OP_COUNT && !n->val && !n->b) continue;
+        if (n->op != OP_FIELD) return false;
+    }
+    return true;
+}
+
 /* A single-use projection has no rows to revisit. Forward it while
  * borrowed text is live. Keep shared, ordered and correlated inputs
  * materialized, including the indexed input of a correlated scan. */
@@ -736,7 +756,7 @@ static bool can_forward(const context *c, int ref) {
     const stage *s = p->steps + id;
     if (!x->allow_indexes || c->outer || x->ready[id] || !s->left || s->concat || s->distinct || s->limit ||
         s->norder || s->having || s->hidden || p->options[id].offset || p->options[id].value_rows ||
-        r_aggregate(p, s))
+        (r_aggregate(p, s) && !count_distribution(c, s)))
         return false;
     for (unsigned i = 0; i < s->schema.count; i++) {
         int op = p->code[s->values[i]].op;
@@ -811,6 +831,43 @@ bool r_indexed_chain(const execution *x, int ref, int col) {
     const source *l = r_find(x->catalog, p->refs[ref - 1].name);
     return l->indexed_keys && l->indexed_keys(l->store, col);
 }
+/* Keep common counts in a small local histogram. Larger keys use the
+ * ordinary group map, so the array size never limits query results. */
+enum { COUNT_BINS = 256 };
+typedef struct {
+    context *out;
+    int64_t counts[COUNT_BINS];
+} frequencies;
+
+static teal_status add_frequency(context *c, int64_t key, int64_t n) {
+    total *state;
+    cell value = {.as.i = key};
+    TRY(r_group_find(&c->map, &c->groups, &value, &state));
+    if (__builtin_add_overflow(state->count, n, &state->count)) return TEAL_OVERFLOW;
+    return TEAL_OK;
+}
+static teal_status record_frequency(frequencies *f, int64_t key) {
+    context *c = f->out;
+    c->x->work->stats.scanned++;
+    if ((uint64_t)key >= COUNT_BINS) return add_frequency(c, key, 1);
+    if (f->counts[key] == INT64_MAX) return TEAL_OVERFLOW;
+    ++f->counts[key];
+    return TEAL_OK;
+}
+static teal_status frequency(void *ctx, const cell *row) {
+    frequencies *f = ctx;
+    return record_frequency(f, row[f->out->s->groups[0]].as.i);
+}
+
+static teal_status scan_counts(context *c, unsigned id) {
+    frequencies f = {.out = c};
+    row_store empty = {0};
+    TRY(run_forward(c->x, id, NULL, &empty, frequency, &f, NULL, NULL));
+    for (int i = 0; i < COUNT_BINS; i++)
+        if (f.counts[i]) TRY(add_frequency(c, i, f.counts[i]));
+    return TEAL_OK;
+}
+
 static teal_status scan(context *c, int ref, visitor emit, const scan_filter *filter) {
     if (!ref) return consume(c);
     if (ref < R_SOURCE) {
@@ -823,6 +880,7 @@ static teal_status scan(context *c, int ref, visitor emit, const scan_filter *fi
     bool push = filter && filter->seek && !filter->seek->data && r_indexed_chain(c->x, ref, filter->column);
     if (push || can_forward(c, ref)) {
         c->x->streamed = true;
+        if (input->ngroup) return scan_counts(c, (unsigned)(ref - R_SOURCE));
         row_store empty = {0};
         return run_forward(c->x, (unsigned)(ref - R_SOURCE), NULL, &empty, emit, c, push ? filter : NULL, NULL);
     }
@@ -929,10 +987,10 @@ static void project_inputs(context *c, scan_filter *left, scan_filter *right) {
     for (unsigned i = 0; i < c->nterms; i++) roots[c->terms[i]] = true;
     roots[c->on->predicate] = roots[s->having] = true;
     for (int i = 0; i < s->hidden; i++) roots[s->extra[i]] = true;
-    const context *next = c->consumer;
+    const context *next = c->forward == r_probe ? c->consumer : NULL;
     for (unsigned i = 0; i < s->schema.count; i++) {
         if (c->forward && !c->computed) {
-            if (c->forward == r_probe && !next->s->concat && !next->needed[i]) continue;
+            if (next && !next->s->concat && !next->needed[i]) continue;
             c->from[c->copies] = (uint8_t)p->code[s->values[i]].val;
             c->to[c->copies++] = (uint8_t)i;
         }
@@ -1509,6 +1567,12 @@ static teal_status read_bound(context *c, unsigned id, uint64_t *value) {
     return TEAL_OK;
 }
 static teal_status batch_project(void *state) { return project(state); }
+/* A completed batch already has the one count the consumer needs. */
+static teal_status batch_frequency(void *state) {
+    context *c = state;
+    frequencies *f = c->consumer;
+    return record_frequency(f, c->totals[c->s->values[f->out->s->groups[0]]].count);
+}
 
 /* A right-only ON residual is lowered to a filtered identity projection.
  * Let a batch join apply it while building its index, before NULL extension. */
@@ -1567,11 +1631,14 @@ static teal_status try_batch(context *c, const scan_filter *filter, bool *handle
                      .limit = c->out->limit,
                      .skip = c->out->skip,
                      .totals = c->totals,
-                     .project = batch_project,
+                     .project = c->forward == frequency ? batch_frequency : batch_project,
                      .context = c};
     row_store initial = *c->out;
     teal_status rc = left->batch(&q, handled);
     c->completed = (group_view){0};
+    /* Streaming a partial count distribution can already have changed
+     * the parent. Only a fresh execution can safely retry that scan. */
+    if (rc && c->forward == frequency) return rc;
     if (rc == TEAL_RESOURCE_LIMIT || rc == TEAL_NO_MEMORY) {
         /* Temporary group state may compete with output. Release all rows
          * before retrying the ordinary executor under the same budget. */

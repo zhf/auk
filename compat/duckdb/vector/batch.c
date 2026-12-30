@@ -183,7 +183,9 @@ static void choose_domain(batch *b) {
     /* Very sparse survivors favor a growing map over clearing an
      * entire direct-address domain. An estimate is never a row limit. */
     size_t estimate = b->chain ? dc_estimated_rows(b->chain) : q->left->n;
-    if (span < (b->dependent ? 262144u : 65536u) && span < q->left->n / 4 && span / 4 < estimate &&
+    /* For functionally dependent keys, only the final merge uses a
+     * large dense map. Partitions keep sparse groups above 64K keys. */
+    if (span < (b->dependent ? 1048576u : 65536u) && span < q->left->n / 4 && span / 4 < estimate &&
         span < budget / stride / 2) {
         b->first_key = (uint64_t)bounds.min;
         b->domain = (size_t)span + 1;
@@ -854,6 +856,14 @@ static bool scan_blocks(batch *b, size_t from, size_t until, dc_partials *part, 
                 count = end - start < LANES ? end - start : LANES;
                 for (size_t i = 0; i < count; ++i) rows[i] = (uint16_t)(start + i);
                 start += count;
+            } else if (keys->narrow && !keys->index.has_null) {
+                /* Compact matching offsets without branching on each key.
+                 * Convert signed values to the same width as the bounds. */
+                const int32_t *data = keys->data;
+                while (count < LANES && start < end) {
+                    rows[count] = (uint16_t)start;
+                    count += (uint64_t)data[start++] - low < width;
+                }
             } else {
                 while (count < LANES && start < end) {
                     start = dc_next(keys, start, end, low, width);

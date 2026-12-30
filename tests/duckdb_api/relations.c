@@ -53,6 +53,40 @@ static void seek(duckdb_connection c) {
             false, 0);
 }
 
+static void count_distributions(duckdb_connection c) {
+    /* 0, 255 and two groups of 256 non-NULL values exercise both sides
+     * of the frequency buffer boundary. The SQL result keeps both 256s. */
+    setup(c, "CREATE TABLE freq AS SELECT i%4 AS k,"
+             "CASE WHEN i%4=0 OR i=1 THEN NULL ELSE i END AS v FROM ids");
+    const char *sql = "SELECT n,COUNT(*) FROM (SELECT k,COUNT(v) AS n FROM freq GROUP BY k) d "
+                      "GROUP BY n ORDER BY n";
+    compare(c, sql, false, 0);
+    compare(c, sql, false, 16384);
+    /* The outer result fits in 8 KiB. Materializing all 1,024 inner
+     * groups as individual rows would exhaust the budget. */
+    compare(c, "SELECT n,COUNT(*) FROM (SELECT i,COUNT(*) AS n FROM ids GROUP BY i) d "
+               "GROUP BY n", false, 8192);
+    duckdb_result r = query(c, sql);
+    CHECK(duckdb_row_count(&r) == 3);
+    const int keys[] = {0, 255, 256};
+    for (int i = 0; i < 3; i++) {
+        CHECK(duckdb_value_int64(&r, 0, i) == keys[i]);
+        CHECK(duckdb_value_int64(&r, 1, i) == (i == 2 ? 2 : 1));
+    }
+    duckdb_destroy_result(&r);
+    compare(c, "SELECT n,COUNT(*) FROM (SELECT COUNT(*) AS n FROM freq GROUP BY k) d "
+               "GROUP BY n ORDER BY COUNT(*) DESC LIMIT 1", false, 0);
+    compare(c, "SELECT n,COUNT(*) FROM (SELECT k,COUNT(v) AS n FROM freq GROUP BY k "
+               "ORDER BY k LIMIT 3) d WHERE n>0 GROUP BY n ORDER BY n", false, 0);
+    compare(c, "WITH d AS (SELECT k,COUNT(v) AS n FROM freq GROUP BY k) "
+               "SELECT n,COUNT(*),(SELECT MAX(n) FROM d) FROM d GROUP BY n ORDER BY n", false, 0);
+    compare(c, "SELECT n,COUNT(*) FROM (SELECT k,COUNT(DISTINCT v) AS n FROM freq GROUP BY k) d "
+               "GROUP BY n ORDER BY n", false, 0);
+    compare(c, "SELECT n,COUNT(*) FROM (SELECT p.id,COUNT(x.v) AS n FROM parents p LEFT JOIN "
+               "freq x ON p.id=x.k AND x.v>=5 GROUP BY p.id) d GROUP BY n ORDER BY n", false, 0);
+    setup(c, "DROP TABLE freq");
+}
+
 static void filters(duckdb_connection c) {
     compare(c,
             "SELECT i%4,SUM(i*3),AVG(i*3),AVG(i+3),SUM(i+3),SUM(i+3) FROM ids "
@@ -1086,6 +1120,35 @@ static void shared_build(duckdb_connection c) {
     setup(c, "DROP TABLE wanted2");
 }
 
+/* A filtered unique index keeps the original row numbers. Holes, an
+ * absent dictionary value and a new binding all need independent checks. */
+static void filtered_keys(duckdb_connection c) {
+    setup(c, "CREATE TABLE lookup AS SELECT i*2-65536 AS k, (i%4)::VARCHAR AS label, "
+             "CASE WHEN i%11=0 THEN NULL ELSE i END AS amount FROM range(65536) t(i)");
+    setup(c, "CREATE TABLE probe AS SELECT i-65538 AS k FROM range(131077) t(i)");
+    const char *sql = "SELECT COUNT(*) FILTER (WHERE a.k<0) FROM probe a JOIN lookup b "
+                      "ON a.k=b.k WHERE b.label=?";
+    duckdb_prepared_statement p;
+    CHECK(!duckdb_prepare(c, sql, &p));
+    const char *values[] = {"1", "absent", "0", NULL, "2"};
+    for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        CHECK(!(values[i] ? duckdb_bind_varchar(p, 1, values[i]) : duckdb_bind_null(p, 1)));
+        duckdb_result r;
+        CHECK(!duckdb_execute_prepared(p, &r));
+        CHECK(duckdb_value_int64(&r, 0, 0) == (i == 1 || i == 3 ? 0 : 8192));
+        duckdb_destroy_result(&r);
+    }
+    duckdb_destroy_prepare(&p);
+    compare(c, "SELECT SUM(b.amount) FILTER (WHERE a.k>=0) FROM probe a JOIN lookup b "
+               "ON a.k=b.k WHERE b.label<>'3'", false, 0);
+    compare(c, "SELECT COUNT(*) FILTER (WHERE a.k>=0) FROM probe a JOIN lookup b "
+               "ON a.k=b.k WHERE b.amount>=1 AND b.amount<=65535", false, 0);
+    compare(c, "SELECT COUNT(*) FILTER (WHERE a.k>=0) FROM probe a JOIN lookup b "
+               "ON a.k=b.k WHERE b.amount>=800 AND b.amount<800", false, 0);
+    setup(c, "DROP TABLE probe");
+    setup(c, "DROP TABLE lookup");
+}
+
 static void parallel_queries(void) {
     duckdb_config cfg = NULL;
     duckdb_database db = NULL;
@@ -1099,6 +1162,7 @@ static void parallel_queries(void) {
     CHECK(!duckdb_open_ext(NULL, &db, cfg, NULL));
     duckdb_destroy_config(&cfg);
     CHECK(!duckdb_connect(db, &c));
+    filtered_keys(c);
     setup(c, "CREATE TABLE readings AS SELECT i, i%31 AS k, "
              "CASE WHEN i%19=0 THEN NULL ELSE i-24000 END AS amount FROM range(98321) t(i)");
     setup(c, "CREATE TABLE labels AS SELECT i AS id, CASE WHEN i=0 THEN NULL ELSE (i%7)::VARCHAR END AS "
@@ -1255,6 +1319,7 @@ int main(void) {
     CHECK(!duckdb_open(NULL, &db));
     CHECK(!duckdb_connect(db, &c));
     seek(c);
+    count_distributions(c);
     filters(c);
     ordered(c);
     intermediate(c);
