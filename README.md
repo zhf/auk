@@ -53,6 +53,8 @@ AUK_AGENT_ROOT=examples ./build/auk sql \
 ./build/auk help --agent
 ```
 
+With an explicit private session directory, `auk sql --keep-as NAME` retains the full typed result for later calls. [Session examples](docs/AGENT.md#keep-and-reuse-results) cover querying those results, exporting CSV and Parquet, and declaring parsing rules with a reject table. The Python and Node.js packages also expose the bounded interface and Arrow batches through `Agent`.
+
 Use `auk policy` to see the current limits. A host exposing this interface should control the environment and the command it runs. The ordinary `auk query` command retains its CSV contract.
 
 ## Write tables from Python and Node.js
@@ -468,6 +470,7 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make agent-lib` | Build the optional C agent interface with the host compiler |
 | `make agent-sanitize` | Run the agent tests under host AddressSanitizer and UBSan |
 | `make bench-agent` | Measure startup and raw CSV answers in fresh processes |
+| `make bench-session` | Time keeping 371,905 rows, then filtering and exporting them in separate processes |
 | `make check` | FTLC version, C suites, concurrency, recovery, demos, fixtures, CLI tests and executable size |
 | `make duckdb-api-test` | FTLC adapter and C client tests without an external database |
 | `make import-sanitize` | Check CSV imports, width changes and result lifetimes with host ASan and UBSan |

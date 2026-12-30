@@ -11,7 +11,7 @@ if (!headers) throw new Error('Set AUK_NODE_INCLUDE to the directory containing 
 const sources = fs.readFileSync('engine/sources.txt','utf8').trim().split('\n');
 const link = process.platform === 'darwin' ? ['-bundle', '-undefined', 'dynamic_lookup'] : ['-shared'];
 execFileSync(env.CC || 'cc', [
-  '-std=c17', '-fvisibility=hidden', '-DDUCKDB_C_API=', '-O2', '-pthread', '-fPIC',
+  '-std=c17', '-fvisibility=hidden', '-DDUCKDB_C_API=', '-DAUK_AGENT', '-O2', '-pthread', '-fPIC',
   '-Icommon', '-Iengine/include', '-Iengine/src', '-Iengine/compat/duckdb', '-I'+headers,
   ...link, ...sources, 'common/bridge.c', 'native.c', '-lm', '-o', 'auk.node'
 ], {stdio:'inherit'});

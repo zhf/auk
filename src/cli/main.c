@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 static int demo(bool prune) {
     const int64_t id[] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -153,26 +154,26 @@ static int query(int argc, char **argv, const char *profile) {
     if (rc == AUK_OK) {
         path = args.path;
         if (native) {
-            rc = auk_prepare_ex(input.table, lookup.table, dialect, args.sql, strlen(args.sql), &statement,
-                                 &error);
+            rc =
+                auk_prepare_ex(input.table, lookup.table, dialect, args.sql, strlen(args.sql), &statement, &error);
             if (rc == AUK_OK && args.spill)
                 rc = auk_execute_cursor(statement, args.bindings, args.count, args.prune, args.budget, &cursor);
             else if (rc == AUK_OK)
                 rc = auk_execute_rows(statement, args.bindings, args.count, args.prune, args.budget, &result);
         } else {
             auk_file_options options = {.lookup = lookup.table,
-                                         .max_bytes = args.budget,
-                                         .dialect = dialect,
-                                         .format = !strcmp(format, "parquet") ? AUK_PARQUET : AUK_CSV,
-                                         .prune = args.prune,
-                                         .parquet_pushdown = args.pushdown,
-                                         .amount_type = type};
+                                        .max_bytes = args.budget,
+                                        .dialect = dialect,
+                                        .format = !strcmp(format, "parquet") ? AUK_PARQUET : AUK_CSV,
+                                        .prune = args.prune,
+                                        .parquet_pushdown = args.pushdown,
+                                        .amount_type = type};
             if (args.spill)
                 rc = auk_query_file_cursor(path, &options, args.sql, strlen(args.sql), args.bindings, args.count,
-                                            &cursor, &error);
+                                           &cursor, &error);
             else
-                rc = auk_query_file(path, &options, args.sql, strlen(args.sql), args.bindings, args.count,
-                                     &result, &error);
+                rc = auk_query_file(path, &options, args.sql, strlen(args.sql), args.bindings, args.count, &result,
+                                    &error);
         }
     }
     auk_release(statement);
@@ -216,7 +217,11 @@ int r_cli(int argc, char **argv);
 int main(int argc, char **argv) {
 #ifdef AUK_AGENT
     int agent_cli(int, char **);
-    if (argc >= 2 && (!strcmp(argv[1], "inspect") || !strcmp(argv[1], "sql") || !strcmp(argv[1], "policy") ||
+    if (argc >= 2 && (!strcmp(argv[1], "table") || !strcmp(argv[1], "forget") ||
+                      (!strcmp(argv[1], "export") &&
+                       (getenv("AUK_AGENT_SESSION") || getenv("AUK_AGENT_ROOT") ||
+                        getenv("AUK_AGENT_EXPORT_ROOT") || (argc > 3 && !strcmp(argv[3], "--to")))) ||
+                      !strcmp(argv[1], "inspect") || !strcmp(argv[1], "sql") || !strcmp(argv[1], "policy") ||
                       (!strcmp(argv[1], "help") && argc >= 3 && !strcmp(argv[2], "--agent"))))
         return agent_cli(argc, argv);
 #endif

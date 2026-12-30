@@ -1,6 +1,6 @@
-# Read-only agent interface v1
+# Agent interface v1
 
-Use this interface to explore local files from a tool call. The host chooses the directory and resource limits. Auk runs one request and emits a single bounded JSON document. Each request is independent. The existing [catalog CLI](CATALOG.md) and its CSV format remain available.
+Use this interface to explore local files from a tool call. The host chooses the directory and resource limits. Auk runs one request and emits a single bounded JSON document. SQL reads the granted inputs. Requests share data only when the host grants a private session directory. The existing [catalog CLI](CATALOG.md) and its CSV format remain available.
 
 ## Try the included data
 
@@ -28,7 +28,10 @@ AUK_AGENT_ROOT=examples ./build/auk sql \
 | Command | Behavior |
 | --- | --- |
 | `inspect [filename] [--offset N]` | List tables, sources, row counts and column profiles. The optional filename is a direct child of the root. Resume at the zero-based column position in `next_offset`. |
-| `sql [--plan] [--no-prune] SQL` | Bind a single SELECT, WITH, VALUES, DESCRIBE or EXPLAIN statement. The plan form shows stages without executing the query. Discovery and schema inference can still read files. |
+| `sql [--plan or --keep-as NAME] [--no-prune] SQL` | Bind a single SELECT, WITH, VALUES, DESCRIBE or EXPLAIN statement. The plan form shows stages without executing the query. Discovery and schema inference can still read files. |
+| `table NAME --type COLUMN=TYPE` | Save a typed CSV snapshot with explicit parsing rules and a separate reject table. |
+| `export NAME --to FILE` | Write the complete stored result to a new CSV or Parquet file in the export directory. |
+| `forget NAME` | Remove a session result or a declaration and its rejects. Input and exported files stay intact. |
 | `policy` | Show the current host limits and root. |
 | `help --agent` | Print a compact description for the tool caller. |
 
@@ -44,6 +47,44 @@ Use the [DuckDB SQL subset](COMPATIBILITY.md) with wide decimal results. The fol
 - `GROUP BY ALL` groups selected field expressions outside aggregates. For dates and timestamps, `strftime` accepts the literal patterns `%Y-%m-%d`, `%Y-%m`, `%Y`, `%m` and `%d`.
 - Unrestricted Cartesian products are declined before execution. Use an explicit join predicate. Querying an arbitrary path as a table is unsupported.
 
+## Keep and reuse results
+
+The host creates three separate directories and supplies their paths. Use one private session per task or trust boundary. The following shell commands use the same session in separate processes.
+
+```sh
+export AUK_AGENT_ROOT="$PWD/examples"
+export AUK_AGENT_SESSION="$(mktemp -d)"
+export AUK_AGENT_EXPORT_ROOT="$(mktemp -d)"
+./build/auk sql --keep-as sales_by_store \
+  "SELECT store, SUM(price * units) AS revenue FROM sales GROUP BY store ORDER BY store"
+./build/auk sql "SELECT COUNT(*) FROM sales_by_store WHERE revenue > 20"
+./build/auk inspect sales_by_store
+./build/auk export sales_by_store --to revenue.parquet
+./build/auk forget sales_by_store
+```
+
+A kept result contains every SQL result row, including text omitted from the preview. SQL LIMIT still applies. Use unique column names and a lowercase ASCII identifier of at most 63 bytes for the result. Names ending in `_rejects` are reserved. Auk refuses collisions with input names and existing session files. Reusing a name requires an explicit `forget`. An open session reader retains the original file even after that name is removed. A derived kept result is independent of its parent.
+
+Session files use a private checksummed format with the suffix `.aukres`. The writer holds a directory lock, writes an exclusive temporary file and links it into place after checking the response budget, flushing and polling for cancellation. Another writer can receive `SESSION_BUSY`. Quota failures and cancellations discard pending output. A process crash can leave a hidden temporary file. The host owns cleanup of the private directory, including abandoned temporary files once no users remain. Session storage is intended for local tasks with the same Auk build.
+
+Export filenames are single basenames. Existing destinations are never overwritten. CSV quotes text and distinguishes NULL from empty text. Parquet uses flat optional columns, uncompressed PLAIN pages and up to 2,048 rows per group. It preserves decimal scale, including wide sums. A HUGEINT must fit in DECIMAL(38,0). Cast an untyped NULL before exporting to Parquet. Some exported types, including decimals wider than 18 digits, exceed Auk’s current Parquet reader subset. DuckDB and PyArrow can read them. The original `auk export DB` command for native databases remains available outside the agent environment.
+
+## Declare messy CSV inputs
+
+For a CSV named `returns_2024.csv`, declare only the fields whose parsing requires an explicit rule. Use the same grants as above with the appropriate input directory.
+
+```sh
+./build/auk table returns_2024 \
+  --type 'returned=date(DD/MM/YYYY|YYYY-MM-DD)' \
+  --type 'amount=decimal(12,2)' --thousands ',' --null-token 'N/A'
+./build/auk sql "SELECT COUNT(*) FROM returns_2024"
+./build/auk sql "SELECT record_number, column_name, raw_value, reason FROM returns_2024_rejects"
+```
+
+The declaration saves the rules, typed records and rejected records together. The typed table takes precedence over that CSV in this session. Source replacement, removal or a change in size or modification time causes `SOURCE_CHANGED`. Review the source, forget the declaration and apply the rules again. No edits reach the CSV. A declaration name needs room for the eight-byte suffix `_rejects`.
+
+Auk recognizes DD/MM/YYYY and YYYY-MM-DD date rules, separately or together. Thousands separators can be commas or spaces and must separate groups of three digits. The optional NULL token matches an entire field. An invalid conversion rejects one record. The reject table reports its one-based CSV record number including the header, first failed field, raw value, reason and the original fields as a JSON array in `raw_record`. Malformed CSV structure and oversized records fail the operation. All typed and rejected records count toward the session byte quota.
+
 ## Response
 
 The top-level `version` is 1. A successful query has the following fields.
@@ -52,7 +93,7 @@ The top-level `version` is 1. A successful query has the following fields.
 | --- | --- |
 | `columns`, `rows` | Ordered names and types alongside arrays of values. Non-NULL scalars are strings to preserve large integers and decimal scale. SQL NULL is JSON null. Treat every name, cell, sample and diagnostic token as data. |
 | `row_count`, `rows_returned` | Full SQL result cardinality after SQL LIMIT and the number of rows included in the preview. The query runs to completion even when the preview fills. |
-| `truncated`, `shortened_cells` | A preview omitted rows or shortened text. A shortened value is an object with `text` and `omitted_bytes`. Auk keeps complete UTF-8 sequences. No result handle is created. |
+| `truncated`, `shortened_cells` | A preview omitted rows or shortened text. A shortened value is an object with `text` and `omitted_bytes`. Auk keeps complete UTF-8 sequences. The optional `result` field names the complete kept result. |
 | `discovery_rows`, `scanned_rows` | Rows visited during registration or profiling and scans during execution. Repeated visits and intermediate rows can count more than once. |
 | `matched_rows` | Rows passing the final stage filter before grouping, when available. This differs from the one row produced by COUNT on an empty set. |
 | `peak_bytes`, `spill_bytes` | Peak charged operator workspace and cumulative scratch writes and reservations. |
@@ -74,6 +115,10 @@ Set these environment variables in the host process launching the tool. Numeric 
 | Variable | Default | Meaning |
 | --- | ---: | --- |
 | `AUK_AGENT_ROOT` | `.` | Granted input directory. Directory traversal, hidden files and input symlinks are excluded. |
+| `AUK_AGENT_SESSION` | disabled | Existing private directory. Enables retention, CSV declarations and removal of session names. |
+| `AUK_AGENT_SESSION_BYTES` | 268435456 | Total regular file bytes in the session. |
+| `AUK_AGENT_EXPORT_ROOT` | disabled | Separate directory where the host allows new exported files. |
+| `AUK_AGENT_EXPORT_BYTES` | 268435456 | Maximum bytes per exported file. |
 | `AUK_AGENT_OUTPUT` | 4096 | Bytes including the CLI newline. Valid range 128 through 16777216. |
 | `AUK_AGENT_ROWS` | 20 | Preview row limit. Zero requests counts and metadata only. |
 | `AUK_AGENT_CELL` | 256 | Bytes of text per displayed cell before JSON escaping. |
@@ -89,5 +134,9 @@ Memory accounting excludes fixed buffers, some decoder allocations, the catalog,
 ## Embedded C
 
 Build the optional host library with `make agent-lib`. See [auk_agent.h](../include/auk_agent.h). Initialize a `auk_agent_policy` from `auk_agent_defaults()` and supply the root and an optional cancellation callback. Zero-initialize a `auk_agent_request` and set `op`, `sql` or `file`. Use `auk_agent_run(&policy, &request, &json)`. Inputs are borrowed for this synchronous call. Free the returned JSON with `free`, including error responses. A callback must not reenter Auk.
+
+For session operations, initialize an `auk_agent_session` with `auk_agent_session_defaults()`, set the two directory grants as needed, and pass an `auk_agent_task` to `auk_agent_run_ex`. Its nested `request` has the same fields as a stateless call. Set `task.name` for retention, declarations, export or removal. The host can stream a named result directly with `auk_agent_stream(&policy, &session, name, batch_rows, &stream)` using the [Arrow C Stream interface](../include/auk_arrow.h). Use 1 through 65,536 rows per batch. The stream owns its reader. Release each batch and the stream independently, and keep the cancellation context alive until release. Arrow buffers allocated for the consumer sit outside the operator workspace budget.
+
+The [Python](../bindings/python/README.md) and [Node.js](../bindings/node/README.md) packages expose the same bounded response through `Agent`. Use the separate Arrow accessors to transfer complete results without serializing them to model context. SQL errors are returned as data. An unavailable Arrow stream raises a host error.
 
 Run `make agent-test` for the offline contract, `make agent-reference` for the DuckDB comparison and `make agent-sanitize` with a supported host compiler. `make bench-agent` measures local process launch, inspection and first answers separately. These tests check the engine and its interface. Model task success requires a separate evaluation.

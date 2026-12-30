@@ -62,12 +62,56 @@ static void cleanup(napi_env env, job *j) {
     free(j);
 }
 
+/* Return owned copies of the Arrow buffers. No record is converted to
+ * strings or to a JS row during this transport. */
+static napi_value arrow_batch(napi_env env, auk_bridge_handle *out) {
+    struct ArrowArray *root = &out->as.batch.array;
+    napi_value result, columns, n;
+    if (!root->release) return napi_get_null(env, &result) == napi_ok ? result : NULL;
+    if (napi_create_object(env, &result) != napi_ok ||
+        napi_create_array_with_length(env, root->n_children, &columns) != napi_ok ||
+        napi_create_uint32(env, (uint32_t)root->length, &n) != napi_ok ||
+        napi_set_named_property(env, result, "length", n) != napi_ok ||
+        napi_set_named_property(env, result, "columns", columns) != napi_ok)
+        return NULL;
+    for (unsigned i = 0; i < (unsigned)root->n_children; i++) {
+        const struct ArrowArray *a = root->children[i];
+        const struct ArrowSchema *s = out->as.batch.schema.children[i];
+        napi_value column, buffers;
+        if (napi_create_object(env, &column) != napi_ok || napi_set_element(env, columns, i, column) != napi_ok ||
+            napi_set_named_property(env, column, "name", str(env, s->name)) != napi_ok ||
+            napi_set_named_property(env, column, "format", str(env, s->format)) != napi_ok ||
+            napi_create_array_with_length(env, a->n_buffers, &buffers) != napi_ok ||
+            napi_set_named_property(env, column, "buffers", buffers) != napi_ok)
+            return NULL;
+        size_t len = (size_t)a->length, bits = (len + 7) / 8;
+        char fmt = *s->format;
+        size_t size = fmt == 'd'                                              ? 16
+                      : fmt == 's'                                            ? 2
+                      : fmt == 'i' || fmt == 'f' || !strcmp(s->format, "tdD") ? 4
+                                                                              : 8;
+        size_t bytes[] = {bits, fmt == 'u' ? 4 * (len + 1) : fmt == 'b' ? bits : len * size, 0};
+        if (fmt == 'u') bytes[2] = ((const uint32_t *)a->buffers[1])[len];
+        for (unsigned k = 0; k < (unsigned)a->n_buffers; k++) {
+            napi_value buf;
+            if (napi_create_buffer_copy(env, bytes[k], a->buffers[k], NULL, &buf) != napi_ok ||
+                napi_set_element(env, buffers, k, buf) != napi_ok)
+                return NULL;
+        }
+    }
+    return result;
+}
+
 static void complete(napi_env env, napi_status status, void *data) {
     job *j = data;
     napi_value value = NULL;
     if (status == napi_ok && !j->request.error) {
         if (!j->out) napi_get_undefined(env, &value);
-        else if (napi_create_external(env, j->out, release, NULL, &value) == napi_ok) {
+        else if (j->out->kind == AUK_BRIDGE_JSON || j->out->kind == AUK_BRIDGE_BATCH) {
+            value = j->out->kind == AUK_BRIDGE_JSON ? str(env, j->out->as.json) : arrow_batch(env, j->out);
+            auk_bridge_free(j->out);
+            j->out = NULL;
+        } else if (napi_create_external(env, j->out, release, NULL, &value) == napi_ok) {
             j->out = NULL;
             if (napi_type_tag_object(env, value, &handle_tag) != napi_ok) value = NULL;
         }
@@ -98,9 +142,10 @@ static napi_value request(napi_env env, napi_callback_info info) {
     uint32_t count;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 4 ||
         !(r->op = copy(env, args[0])) || !(r->text = copy(env, args[2])) ||
-        napi_get_array_length(env, args[3], &count) != napi_ok || count > AUK_BRIDGE_MAX_ARGS)
+        napi_get_array_length(env, args[3], &count) != napi_ok ||
+        count > (!strncmp(r->op, "agent.", 6) ? AUK_BRIDGE_OPTIONS : AUK_BRIDGE_MAX_ARGS))
         goto fail;
-    if (strcmp(r->op, "open")) {
+    if (strcmp(r->op, "open") && strncmp(r->op, "agent.", 6)) {
         r->parent = handle(env, args[1]);
         if (!r->parent || napi_create_reference(env, args[1], 1, &j->hold) != napi_ok) goto fail;
     }

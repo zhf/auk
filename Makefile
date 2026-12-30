@@ -23,7 +23,7 @@ CATALOG := src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c \
            $(addprefix src/exec/,sort.c group.c aggregate.c reduce.c window.c run.c query.c parallel.c) src/catalog/arrow.c
 RUNTIME := $(RANGE) $(INPUT) $(STORAGE) $(TEMP) $(PARQUET) $(CATALOG)
 COMPILER := src/catalog/compile.c src/catalog/expressions.c src/catalog/joins.c
-AGENT := $(addprefix src/agent/,request.c inputs.c output.c query.c)
+AGENT := $(addprefix src/agent/,request.c inputs.c output.c query.c session.c rules.c export.c)
 APP := src/cli/main.c src/cli/commands.c src/cli/catalog_cli.c src/cli/agent.c $(AGENT)
 CLI_SRC := $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
 AGENT_SRC := $(RUNTIME) $(COMPILER) $(AGENT)
@@ -148,7 +148,7 @@ catalog-contract: $(OUT)/auk $(OUT)/auk-runtime
 storage-contract: $(OUT)/auk $(OUT)/storage-fault
 	@$(PYTHON) -B tests/storage_test.py $^
 
-.PHONY: agent-test agent-reference agent-lib bench-agent agent-sanitize
+.PHONY: agent-test agent-reference agent-lib bench-agent bench-session agent-sanitize
 AGENT_SAN := $(FLAGS) -pthread -DAUK_AGENT -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
 agent-sanitize: | $(OUT)
 	@mkdir -p $(OUT)/agent-sanitize
@@ -156,13 +156,18 @@ agent-sanitize: | $(OUT)
 	@"$(HOST_CC)" $(AGENT_SAN) -o $(OUT)/agent-sanitize/agent-policy $(AGENT_SRC) tests/agent/policy.c -lm
 	@cd $(OUT)/agent-sanitize && ./agent-policy
 	@$(PYTHON) -B tests/agent/contract.py $(OUT)/agent-sanitize/auk
+	@$(PYTHON) -B tests/agent/session.py $(OUT)/agent-sanitize/auk
+bench-session: $(OUT)/auk
+	@$(PYTHON) -B bench/session.py $<
 bench-agent: $(OUT)/auk
 	@$(PYTHON) -B bench/agent.py $<
 agent-test: $(OUT)/auk $(OUT)/agent-policy
 	@cd $(OUT) && ./agent-policy
 	@$(PYTHON) -B tests/agent/contract.py $(OUT)/auk
+	@$(PYTHON) -B tests/agent/session.py $(OUT)/auk
 agent-reference: $(OUT)/auk
 	@$(BENCH_PYTHON) -B tests/agent/contract.py $(OUT)/auk --reference
+	@$(BENCH_PYTHON) -B tests/agent/session.py $(OUT)/auk --reference
 agent-lib: | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -pthread -DAUK_AGENT -fPIC -shared -o $(OUT)/libauk_agent.so $(AGENT_SRC) -lm
 
@@ -333,11 +338,11 @@ bench-tpch-joins: duckdb-libs $(OUT)/tpch-client
 BIND_PYTHON ?= $(if $(wildcard $(OUT)/bind-env/bin/python),$(OUT)/bind-env/bin/python,$(PYTHON))
 .PHONY: python-package python-test node-package node-test bindings-test
 python-package:
-	@$(PYTHON) -B tools/bindings.py $(OUT) python $(DC_SRC) $(DC_HEADERS)
+	@$(PYTHON) -B tools/bindings.py $(OUT) python $(DC_SRC) $(AGENT) $(DC_HEADERS)
 	@$(BIND_PYTHON) -m build --no-isolation --outdir $(abspath $(OUT))/packages $(OUT)/bindings/python
 
 node-package:
-	@$(PYTHON) -B tools/bindings.py $(OUT) node $(DC_SRC) $(DC_HEADERS)
+	@$(PYTHON) -B tools/bindings.py $(OUT) node $(DC_SRC) $(AGENT) $(DC_HEADERS)
 	@mkdir -p $(OUT)/packages
 	@cd $(OUT)/bindings/node && npm pack --silent --pack-destination ../../packages
 python-test: python-package

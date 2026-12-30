@@ -118,7 +118,7 @@ static auk_status profile_row(void *ctx, const cell *row) {
     return AUK_OK;
 }
 
-static bool wanted(const auk_agent_request *r, const char *table) {
+bool ag_wanted(const auk_agent_request *r, const char *table) {
     if (r->op == AUK_INSPECT) return true;
     const char *p = r->sql, *end = p + strlen(p);
     while (p < end) {
@@ -152,7 +152,11 @@ static auk_status register_file(agent *a, const char *path, unsigned *used) {
         }
     }
     strcpy(a->file, path);
-    if (r_find(a->cat, name)) return ag_fail(a, "DUPLICATE_TABLE", "Two files share a table name");
+    source *other = r_find(a->cat, name);
+    if (other) {
+        if (csv && !schema && ag_overrides(a->tables + (other - a->cat->entries))) return AUK_OK;
+        return ag_fail(a, "DUPLICATE_TABLE", "Two inputs share a table name");
+    }
     TRY(auk_catalog_file(a->cat, name, path, schema, &a->error));
     table_info *t = a->tables + a->count++;
     t->src = r_find(a->cat, name);
@@ -163,17 +167,21 @@ static auk_status register_file(agent *a, const char *path, unsigned *used) {
         TRY(r_scan(t->src, infer_row, t, &a->error, NULL));
         for (unsigned i = 0; i < s->count; i++) s->fields[i].type = inferred(t->cols + i);
     }
-    if (a->request->op == AUK_INSPECT) {
-        t->rows = 0;
-        TRY(r_scan(t->src, profile_row, t, &a->error, NULL));
-    }
+    if (a->request->op == AUK_INSPECT) TRY(ag_profile(a, t));
     a->file[0] = 0;
+    return AUK_OK;
+}
+auk_status ag_profile(agent *a, table_info *t) {
+    t->rows = 0;
+    TRY(r_scan(t->src, profile_row, t, &a->error, NULL));
     return AUK_OK;
 }
 
 auk_status ag_discover(agent *a) {
     const char *only = a->request->file;
     unsigned used = 0;
+    TRY(ag_discover_kept(a));
+    if (only && a->count) return AUK_OK;
     if (only && (*only == '.' || strchr(only, '/') || !supported(only)))
         return ag_fail(a, "ACCESS_DENIED", "Choose a CSV or Parquet basename in the host root");
     int fd = dup(a->dir);
@@ -205,7 +213,19 @@ auk_status ag_discover(agent *a) {
         memcpy(table, name, len);
         table[len] = 0;
         if (a->available < R_TABLES) strcpy(a->names[a->available++], table);
-        if (!wanted(a->request, table)) continue;
+        if (a->task->name) {
+            const char *target = a->task->name;
+            size_t k = strlen(target);
+            bool is_table = a->request->op == AUK_TABLE;
+            if ((!strcasecmp(target, table) && (!is_table || strcmp(name + len, ".csv"))) ||
+                (is_table && !strncasecmp(target, table, k) && !strcasecmp(table + k, "_rejects"))) {
+                rc = ag_fail(a, "ALREADY_EXISTS", "Session table would hide an input file");
+                break;
+            }
+        }
+        if (a->request->op == AUK_TABLE) {
+            if (strcmp(table, a->task->name) || strcmp(name + len, ".csv")) continue;
+        } else if (!ag_wanted(a->request, table)) continue;
         if (n == R_TABLES) {
             rc = ag_fail(a, "TABLE_LIMIT", "Select a file or grant a directory with at most 16 tables");
             break;
@@ -219,7 +239,8 @@ auk_status ag_discover(agent *a) {
     }
     closedir(dir);
     if (rc) return rc;
-    if (only && !n) return ag_fail(a, "UNKNOWN_TABLE", "No such file in the host root");
+    if ((only || a->request->op == AUK_TABLE) && !n)
+        return ag_fail(a, "UNKNOWN_TABLE", "No such file in the host root");
     for (unsigned i = 0; i < n; i++) TRY(register_file(a, files[i], &used));
     if (used != (1u << a->request->schema_count) - 1)
         return ag_fail(a, "INVALID_SCHEMA", "No matching CSV table for a schema override");
@@ -259,9 +280,20 @@ auk_status ag_inspect(agent *a) {
     json *j = &a->out;
     size_t offset = a->request->offset, position = 0, shown = 0;
     ag_write(j, "{\"version\":1,\"tables\":[");
+    /* Stable page offsets regardless of directory enumeration order. */
+    table_info *ordered[R_TABLES];
+    for (unsigned i = 0; i < a->count; i++) {
+        unsigned k = i;
+        table_info *t = a->tables + i;
+        while (k && strcmp(ordered[k - 1]->src->spec.name, t->src->spec.name) > 0) {
+            ordered[k] = ordered[k - 1];
+            k--;
+        }
+        ordered[k] = t;
+    }
     bool more = false;
     for (unsigned k = 0; k < a->count && !more; k++) {
-        table_info *t = a->tables + k;
+        table_info *t = ordered[k];
         bool open = false;
         for (unsigned i = 0; i < t->src->spec.schema.count; i++, position++) {
             if (position < offset) continue;
@@ -271,6 +303,7 @@ auk_status ag_inspect(agent *a) {
                 ag_quote(j, t->src->spec.name);
                 ag_write(j, ",\"source\":");
                 ag_quote(j, t->src->path);
+                ag_describe_kept(j, t);
                 ag_write(j, ",\"rows\":%llu,\"inferred\":%s,\"columns\":[", (unsigned long long)t->rows,
                          t->inferred ? "true" : "false");
             } else ag_write(j, ",");

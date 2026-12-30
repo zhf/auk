@@ -205,3 +205,45 @@ async function connect(path, config) {
 }
 module.exports = {Database, Connection, Result, PreparedStatement, AukError, connect,
   decimal, date, timestamp, timestampTZ};
+
+class Agent {
+  #policy;
+  constructor(root = '.', {session, exportRoot, memoryBytes, outputBytes, cellBytes, previewRows,
+                           workUnits, timeMs, scratchBytes, sessionBytes, exportBytes} = {}) {
+    this.#policy = {root, session, export_root: exportRoot, memory_bytes: memoryBytes, output_bytes: outputBytes,
+      cell_bytes: cellBytes, preview_rows: previewRows, work_units: workUnits, time_ms: timeMs,
+      scratch_bytes: scratchBytes, session_bytes: sessionBytes, export_bytes: exportBytes};
+  }
+  async #request(op, text = '', {types, schemas, ...options} = {}) {
+    const args = Object.entries({...this.#policy, ...options}).filter(([,v]) => v != null)
+      .map(([k,v]) => [k, 's', String(v)]);
+    for (const [key, values] of [['type', types], ['schema', schemas]]) {
+      for (const [k,v] of Object.entries(values || {})) args.push([key, 's', k + '=' + v]);
+    }
+    const response = await call('agent.' + op, null, text, args);
+    return op === 'stream' ? response : JSON.parse(response);
+  }
+  policy() { return this.#request('policy'); }
+  inspect(file = '', {offset = 0, schemas} = {}) { return this.#request('inspect', file, {offset, schemas}); }
+  sql(query, {keepAs, schemas, plan = false, noPrune = false} = {}) {
+    return this.#request('sql', query, {name: keepAs, schemas, plan: +plan, no_prune: +noPrune});
+  }
+  table(name, {types, thousands, nullToken}) {
+    return this.#request('table', name, {types, thousands, null_token: nullToken});
+  }
+  export(name, destination) { return this.#request('export', name, {destination}); }
+  forget(name) { return this.#request('forget', name); }
+  async *batches(name, {batchRows = 2048} = {}) {
+    const stream = await this.#request('stream', name, {batch: batchRows});
+    try {
+      for (;;) {
+        const batch = await call('batch', stream);
+        if (!batch) break;
+        yield batch;
+      }
+    } finally {
+      await call('close', stream);
+    }
+  }
+}
+module.exports.Agent = Agent;

@@ -49,3 +49,31 @@ export class Database {
   close(): Promise<void>;
 }
 export function connect(path?: string, config?: Config): Promise<Connection>;
+
+export type ToolResult = {
+  version: 1;
+  errors?: Array<{code: string; message?: string; [key: string]: unknown}>;
+  rows?: Array<Array<string | null | {text: string; omitted_bytes: number}>>;
+  result?: string;
+  row_count?: number;
+  rows_returned?: number;
+  truncated?: boolean;
+  [key: string]: unknown;
+};
+export type ArrowBatch = {
+  length: number;
+  columns: Array<{name: string; format: string; buffers: Uint8Array[]}>;
+};
+export class Agent {
+  constructor(root?: string, policy?: {session?: string; exportRoot?: string; memoryBytes?: number;
+    outputBytes?: number; cellBytes?: number; previewRows?: number; workUnits?: number;
+    timeMs?: number; scratchBytes?: number; sessionBytes?: number; exportBytes?: number});
+  policy(): Promise<ToolResult>;
+  inspect(file?: string, options?: {offset?: number; schemas?: Record<string, string>}): Promise<ToolResult>;
+  sql(query: string, options?: {keepAs?: string; schemas?: Record<string, string>;
+    plan?: boolean; noPrune?: boolean}): Promise<ToolResult>;
+  table(name: string, options: {types: Record<string, string>; thousands?: string; nullToken?: string}): Promise<ToolResult>;
+  export(name: string, destination: string): Promise<ToolResult>;
+  forget(name: string): Promise<ToolResult>;
+  batches(name: string, options?: {batchRows?: number}): AsyncIterableIterator<ArrowBatch>;
+}

@@ -12,7 +12,20 @@ struct auk_output {
     row_store result;
     row_iter it;
     auk_budget *budget;
+#ifdef AUK_AGENT
+    struct ag_reader *kept;
+#endif
 };
+#ifdef AUK_AGENT
+auk_status ag_reader_output(struct ag_reader *reader, const auk_schema *schema, auk_output **out) {
+    auk_output *o = calloc(1, sizeof(*o));
+    if (!o) return AUK_NO_MEMORY;
+    o->kept = reader;
+    o->schema = *schema;
+    *out = o;
+    return AUK_OK;
+}
+#endif
 auk_status auk_budget_create(size_t bytes, auk_budget **out) {
     if (!out) return AUK_INVALID;
     *out = NULL;
@@ -47,6 +60,9 @@ static void refund(auk_budget *b, size_t bytes) {
 }
 void auk_output_destroy(auk_output *o) {
     if (!o) return;
+#ifdef AUK_AGENT
+    if (o->kept) ag_reader_free(o->kept);
+#endif
     r_end_iter(&o->it);
     r_clean(&o->result);
     refund(o->budget, o->work.max);
@@ -56,6 +72,9 @@ auk_run_stats auk_output_stats(const auk_output *o) { return o ? o->work.stats :
 const auk_schema *auk_output_schema(const auk_output *o) { return o ? &o->schema : NULL; }
 auk_status auk_output_next(auk_output *o, const cell **row) {
     if (!o || !row) return AUK_INVALID;
+#ifdef AUK_AGENT
+    if (o->kept) return ag_reader_next(o->kept, row);
+#endif
     return r_next(&o->it, row);
 }
 static auk_status explain(execution *x, auk_output *o) {
@@ -107,7 +126,7 @@ static auk_status explain(execution *x, auk_output *o) {
     return r_finish(out);
 }
 auk_status auk_run(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
-                     const auk_run_options *options, auk_output **out, auk_error *e) {
+                   const auk_run_options *options, auk_output **out, auk_error *e) {
     return r_run_into(cat, p, args, n, options, out, e, NULL);
 }
 
@@ -124,8 +143,8 @@ bool r_release_execution(execution *x) {
 }
 
 static auk_status run_query(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
-                             const auk_run_options *options, auk_output **out, auk_error *e,
-                             struct column_sink *sink, bool allow_indexes) {
+                            const auk_run_options *options, auk_output **out, auk_error *e,
+                            struct column_sink *sink, bool allow_indexes) {
     if (e) *e = (auk_error){0};
     if (!out) return AUK_INVALID;
     *out = NULL;
@@ -173,7 +192,6 @@ static auk_status run_query(const auk_catalog *cat, const auk_program *p, const 
 }
 
 auk_status r_run_into(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
-                       const auk_run_options *options, auk_output **out, auk_error *e,
-                       struct column_sink *sink) {
+                      const auk_run_options *options, auk_output **out, auk_error *e, struct column_sink *sink) {
     return run_query(cat, p, args, n, options, out, e, sink, true);
 }

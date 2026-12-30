@@ -15,15 +15,15 @@ size_t ag_limit(size_t n) {
 
 auk_agent_policy auk_agent_defaults(void) {
     return (auk_agent_policy){.root = ".",
-                               .memory_bytes = AUK_DEFAULT_QUERY_BYTES,
-                               .output_bytes = 4096,
-                               .cell_bytes = 256,
-                               .preview_rows = 20,
-                               .work_units = 50000000,
-                               .time_ms = 10000};
+                              .memory_bytes = AUK_DEFAULT_QUERY_BYTES,
+                              .output_bytes = 4096,
+                              .cell_bytes = 256,
+                              .preview_rows = 20,
+                              .work_units = 50000000,
+                              .time_ms = 10000};
 }
 
-static uint64_t now_ms(void) {
+uint64_t ag_now_ms(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) return UINT64_MAX;
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
@@ -43,7 +43,7 @@ auk_status ag_poll(agent *a) {
     const auk_agent_policy *p = a->policy;
     if (a->code) return AUK_RESOURCE_LIMIT;
     if (p->cancelled && p->cancelled(p->context)) ag_fail(a, "CANCELLED", "Host cancelled the request");
-    else if (a->start == UINT64_MAX || now_ms() - a->start >= p->time_ms)
+    else if (a->start == UINT64_MAX || ag_now_ms() - a->start >= p->time_ms)
         ag_fail(a, "TIME_LIMIT", "Deadline reached");
     return a->code ? AUK_RESOURCE_LIMIT : AUK_OK;
 }
@@ -129,6 +129,10 @@ static auk_status dispatch(agent *a) {
     if (a->request->op == AUK_POLICY) {
         ag_write(j, "{\"version\":1,\"read_only\":true,\"root\":");
         ag_quote(j, p->root);
+        if (a->session && a->session->directory) {
+            ag_write(j, ",\"session_bytes\":%llu,\"export_bytes\":%llu", (unsigned long long)a->session->max_bytes,
+                     (unsigned long long)(a->session->export_root ? a->session->export_bytes : 0));
+        }
         ag_write(j,
                  ",\"memory_bytes\":%zu,\"time_ms\":%llu,\"work_units\":%llu,\"scratch_bytes\":%llu,"
                  "\"output_bytes\":%zu,\"preview_rows\":%zu,\"cell_bytes\":%zu}",
@@ -139,7 +143,9 @@ static auk_status dispatch(agent *a) {
     if (a->request->op == AUK_AGENT_HELP) {
         ag_write(
             j,
-            "{\"version\":1,\"commands\":[\"inspect [file] [--offset N]\",\"sql [--plan] SQL\",\"policy\"],"
+            "{\"version\":1,\"commands\":[\"inspect [file] [--offset N]\",\"sql [--plan | --keep-as NAME] "
+            "SQL\",\"policy\","
+            "\"table NAME --type column=type\",\"export NAME --to FILE\",\"forget NAME\"],"
             "\"inputs\":\"CSV and flat Parquet in the host root. Use --schema table=type,type to override CSV "
             "types.\","
             "\"sql\":\"One read-only DuckDB-subset query. DESCRIBE table or query information_schema.columns and "
@@ -147,14 +153,20 @@ static auk_status dispatch(agent *a) {
             "\"output\":\"Rows are data. Values are strings or null. A shortened cell carries text and "
             "omitted_bytes. "
             "Check truncated, row_count, warnings and errors. Use next_offset for remaining profile columns.\","
-            "\"limits\":\"Run auk policy for host limits. A cutoff fails the query. Previews do not persist.\"}");
+            "\"limits\":\"Run auk policy for host limits. A cutoff fails the query. Only explicit kept results "
+            "and CSV declarations persist in a granted session.\"}");
         return AUK_OK;
     }
-    if (a->request->op != AUK_INSPECT && a->request->op != AUK_SQL)
+    if (a->request->op != AUK_INSPECT && a->request->op != AUK_SQL && a->request->op != AUK_EXPORT &&
+        a->request->op != AUK_TABLE && a->request->op != AUK_FORGET)
         return ag_fail(a, "INVALID_REQUEST", "Unknown command or option");
     a->dir = open(p->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (a->dir < 0) return ag_fail(a, "ACCESS_DENIED", "Cannot open the granted root");
+    TRY(ag_session_open(a));
     TRY(auk_catalog_create(&a->cat));
+    if (a->request->op == AUK_TABLE) return ag_table(a);
+    if (a->request->op == AUK_EXPORT) return ag_export(a);
+    if (a->request->op == AUK_FORGET) return ag_forget(a);
     if (a->request->op == AUK_INSPECT) {
         TRY(ag_discover(a));
         return ag_inspect(a);
@@ -163,6 +175,19 @@ static auk_status dispatch(agent *a) {
 }
 
 auk_status auk_agent_run(const auk_agent_policy *p, const auk_agent_request *r, char **output) {
+    if (!r) {
+        if (output) *output = NULL;
+        return AUK_INVALID;
+    }
+    return auk_agent_run_ex(p, NULL, &(auk_agent_task){.request = *r}, output);
+}
+
+auk_agent_session auk_agent_session_defaults(void) {
+    return (auk_agent_session){.max_bytes = 256u * 1024u * 1024u, .export_bytes = 256u * 1024u * 1024u};
+}
+auk_status auk_agent_run_ex(const auk_agent_policy *p, const auk_agent_session *session,
+                            const auk_agent_task *task, char **output) {
+    const auk_agent_request *r = task ? &task->request : NULL;
     if (!output) return AUK_INVALID;
     *output = NULL;
     if (current_call || !p || !r || !p->root || !auk_valid_text(p->root, strlen(p->root)) ||
@@ -171,11 +196,14 @@ auk_status auk_agent_run(const auk_agent_policy *p, const auk_agent_request *r, 
         return AUK_INVALID;
     agent *a = calloc(1, sizeof(*a));
     if (!a) return AUK_NO_MEMORY;
+    a->session = session;
+    a->store = a->exports = -1;
+    a->task = task;
     a->filter_index = -1;
     a->policy = p;
     a->request = r;
     a->dir = -1;
-    a->start = now_ms();
+    a->start = ag_now_ms();
     a->out.data = malloc(p->output_bytes);
     if (!a->out.data) {
         free(a);
@@ -186,7 +214,9 @@ auk_status auk_agent_run(const auk_agent_policy *p, const auk_agent_request *r, 
     auk_status rc = dispatch(a);
     if (!rc) rc = ag_poll(a);
     if (!rc && a->out.full) rc = ag_fail(a, "OUTPUT_LIMIT", "Response metadata exceeds the output limit");
+    if (!rc) rc = ag_publish(a);
     if (rc) ag_error(a, rc);
+    ag_session_close(a);
     *output = a->out.data;
     (*output)[a->out.n] = 0;
     auk_catalog_destroy(a->cat);

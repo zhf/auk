@@ -20,6 +20,12 @@ static char *copy(PyObject *value) {
     return out;
 }
 
+static void release_stream(PyObject *capsule) {
+    struct ArrowArrayStream *s = PyCapsule_GetPointer(capsule, PyCapsule_GetName(capsule));
+    if (s && s->release) s->release(s);
+    free(s);
+}
+
 static PyObject *request(PyObject *module, PyObject *args) {
     (void)module;
     PyObject *op, *handle, *text, *bindings;
@@ -27,7 +33,9 @@ static PyObject *request(PyObject *module, PyObject *args) {
     auk_bridge_request job = {0};
     if (handle != Py_None && !(job.parent = PyCapsule_GetPointer(handle, CAPSULE))) return NULL;
     job.count = (size_t)PyTuple_GET_SIZE(bindings);
-    if (job.count > AUK_BRIDGE_MAX_ARGS)
+    const char *operation = PyUnicode_AsUTF8(op);
+    if (!operation) return NULL;
+    if (job.count > (!strncmp(operation, "agent.", 6) ? AUK_BRIDGE_OPTIONS : AUK_BRIDGE_MAX_ARGS))
         return PyErr_Format(PyExc_ValueError, "at most %u parameters", (unsigned)AUK_BRIDGE_MAX_ARGS);
     if (!(job.op = copy(op)) || !(job.text = copy(text))) goto fail;
     for (size_t i = 0; i < job.count; ++i) {
@@ -50,6 +58,27 @@ static PyObject *request(PyObject *module, PyObject *args) {
         return NULL;
     }
     if (!out) Py_RETURN_NONE;
+    if (out->kind == AUK_BRIDGE_JSON) {
+        PyObject *value = PyUnicode_FromString(out->as.json);
+        auk_bridge_free(out);
+        return value;
+    }
+    if (out->kind == AUK_BRIDGE_STREAM) {
+        struct ArrowArrayStream *s = malloc(sizeof(*s));
+        if (!s) {
+            auk_bridge_free(out);
+            return PyErr_NoMemory();
+        }
+        *s = out->as.stream;
+        out->as.stream.release = NULL;
+        auk_bridge_free(out);
+        PyObject *value = PyCapsule_New(s, "arrow_array_stream", release_stream);
+        if (!value) {
+            s->release(s);
+            free(s);
+        }
+        return value;
+    }
     PyObject *object = PyCapsule_New(out, CAPSULE, release);
     if (!object) auk_bridge_free(out);
     return object;

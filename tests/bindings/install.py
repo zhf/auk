@@ -108,6 +108,9 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             root / "packages" / f"aukdb-{node}.tgz",
         )
         shutil.copy2(here / "cross.js", tmp)
+        shutil.copy2(here / "agent.js", tmp)
+        reference=env.get("AUK_PYTHON_REFERENCE")
+        run(python,"-B",here / "agent.py",*([reference] if reference else []))
         run(python, "-B", here / "cross.py", Path(sys.argv[3]).resolve())
     else:
         raise ValueError(language)

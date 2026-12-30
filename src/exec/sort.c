@@ -87,12 +87,13 @@ static auk_status read_part(FILE *stream, int fd, uint64_t *offset, read_window 
     }
     return AUK_OK;
 }
-static auk_status read_record(FILE *stream, int fd, uint64_t *offset, read_window *w, record_row **out) {
+static auk_status read_record(FILE *stream, int fd, uint64_t *offset, read_window *w, record_row **out,
+                              size_t limit) {
     uint32_t header[2];
     TRY(read_part(stream, fd, offset, w, header, sizeof(header)));
-    if (header[0] < sizeof(record_row) ||
-        header[0] > sizeof(record_row) + R_WIDTH * (AUK_MAX_TEXT + sizeof(cell)))
+    if (header[0] < sizeof(record_row) || header[0] > sizeof(record_row) + R_WIDTH * (AUK_MAX_TEXT + sizeof(cell)))
         return AUK_CORRUPT;
+    if (header[0] > limit) return AUK_RESOURCE_LIMIT;
     record_row *r = malloc(header[0]);
     if (!r) return AUK_NO_MEMORY;
     memcpy(r, header, sizeof(header));
@@ -104,8 +105,22 @@ static auk_status read_record(FILE *stream, int fd, uint64_t *offset, read_windo
     else *out = r;
     return rc;
 }
-auk_status r_read(int fd, uint64_t *offset, record_row **out) { return read_record(NULL, fd, offset, NULL, out); }
-auk_status r_sequential(FILE *f, record_row **out) { return read_record(f, -1, NULL, NULL, out); }
+auk_status r_read(int fd, uint64_t *offset, record_row **out) {
+    return read_record(NULL, fd, offset, NULL, out, SIZE_MAX);
+}
+#ifdef AUK_AGENT
+auk_status ag_read_record(int fd, uint64_t *offset, record_row **out, size_t limit, struct read_window **window,
+                          uint64_t end) {
+    if (*offset > end) return AUK_CORRUPT;
+    if (!*window && limit >= sizeof(read_window)) {
+        *window = calloc(1, sizeof(read_window));
+        if (!*window) return AUK_NO_MEMORY;
+        (*window)->left = end - *offset;
+    }
+    return read_record(NULL, fd, offset, *window, out, limit);
+}
+#endif
+auk_status r_sequential(FILE *f, record_row **out) { return read_record(f, -1, NULL, NULL, out, SIZE_MAX); }
 auk_status r_write(FILE *f, record_row *r) {
     r->crc = auk_crc32((const uint8_t *)r + 8, r->size - 8);
     return fwrite(r, 1, r->size, f) == r->size ? AUK_OK : AUK_SPILL_IO;
@@ -509,7 +524,7 @@ static auk_status take(int fd, side *p) {
     p->head = NULL;
     if (!p->h.n) return AUK_OK;
     p->h.n--;
-    return read_record(NULL, fd, &p->pos, &p->window, &p->head);
+    return read_record(NULL, fd, &p->pos, &p->window, &p->head, SIZE_MAX);
 }
 enum { FAN_IN = 8 };
 
@@ -621,7 +636,7 @@ auk_status r_next(row_iter *it, const cell **out) {
                 if (!it->window) return AUK_NO_MEMORY;
                 it->window->left = s->file->length - it->offset;
             }
-            TRY(read_record(NULL, s->file->fd, &it->offset, it->window, &next));
+            TRY(read_record(NULL, s->file->fd, &it->offset, it->window, &next, SIZE_MAX));
             it->owned = next;
         } else {
             old = it->position ? s->list[it->position - 1] : NULL;

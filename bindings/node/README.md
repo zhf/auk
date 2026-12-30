@@ -27,3 +27,26 @@ main().catch(console.error);
 Use `Database.create()` and repeated `connect()` calls for shared tables. Native work runs on the worker pool and is serialized per connection. Always await work inside the transaction callback. The callback commits on success and rolls back on rejection. Manual begin, commit and rollback are also available. A path ending in `.aukdb` opens a Auk catalog directory. Keep backups during the preview. DuckDB database files are unsupported.
 
 Use arrays or objects for positional or named parameters. BIGINT and HUGEINT results are bigint. Pass unsafe integers as bigint. Decimal, date, time and timestamp results are strings to preserve precision. Use `decimal`, `date`, `timestamp` and `timestampTZ` for exact inputs. A JavaScript Date binds as a UTC instant. Embedded NULs in bindings are rejected. Row arrays retain duplicate column names through separate metadata. Results are materialized in the engine. Iterate `result.batches(size)` asynchronously to bound JavaScript conversion work. SQL errors have a numeric code.
+
+## Agent tools and Arrow
+
+Use existing directories for the host grants. Each asynchronous call returns a bounded object with either data or structured errors.
+
+```js
+const {Agent} = require('aukdb');
+async function totals() {
+  const db = new Agent('data', {session: 'private', exportRoot: 'exports', previewRows: 5});
+  const result = await db.sql('SELECT store, SUM(price) AS total FROM sales GROUP BY store',
+                              {keepAs: 'totals'});
+  if (result.errors) return result;
+  await db.export('totals', 'totals.parquet');
+  for await (const batch of db.batches('totals', {batchRows: 1024})) {
+    console.log(batch.length, batch.columns.map(c => [c.name, c.format]));
+  }
+  return result;
+}
+```
+
+Each column carries an Arrow C format string and owned binary buffers. The first buffer is a validity bitmap. The next holds values, or 32-bit offsets for UTF-8 strings followed by a third buffer for text. The binding copies the column buffers so that batches remain valid after closing the reader. It uses no row-by-row JSON conversion. Breaking out of the loop closes the stream.
+
+Use `db.table('sales', {types: {price: 'decimal(12,2)'}, nullToken: 'N/A'})` to declare a CSV, `db.inspect()` for profiles and `db.forget('totals')` to remove a session result. SQL errors remain data. Opening an invalid stream rejects with an error.

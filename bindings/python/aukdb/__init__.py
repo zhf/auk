@@ -11,6 +11,9 @@ from threading import RLock
 from . import _native
 
 __all__ = [
+    "Agent",
+    "KeptResult",
+    "ToolResult",
     "Database",
     "Connection",
     "Cursor",
@@ -324,3 +327,76 @@ class Connection(Cursor, _Resource):
 def connect(database=":memory:", *, read_only=False, config=None):
     with Database(database, read_only=read_only, config=config) as db:
         return db.connect()
+
+
+class ToolResult(dict):
+    """A bounded JSON response, including ordinary SQL and policy errors."""
+
+    def tool_result(self):
+        return self
+
+
+class KeptResult:
+    def __init__(self, agent, name, batch_rows):
+        self._agent, self.name, self.batch_rows = agent, name, batch_rows
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        if requested_schema is not None:
+            raise NotImplementedError("result schema is fixed")
+        return self._agent._request("stream", self.name, batch=self.batch_rows)
+
+    def batches(self):
+        """Open an independent Arrow reader. Requires PyArrow."""
+        import pyarrow
+        return pyarrow.RecordBatchReader.from_stream(self)
+
+    def arrow(self):
+        with self.batches() as reader:
+            return reader.read_all()
+
+
+class Agent:
+    """Read-only SQL on host-granted files, with optional private retention."""
+
+    def __init__(self, root=".", *, session=None, export_root=None, memory_bytes=None, output_bytes=None,
+                 cell_bytes=None, preview_rows=None, work_units=None, time_ms=None, scratch_bytes=None,
+                 session_bytes=None, export_bytes=None):
+        policy = dict(root=fspath(root), session=None if session is None else fspath(session),
+                      export_root=None if export_root is None else fspath(export_root),
+                      memory_bytes=memory_bytes, output_bytes=output_bytes, cell_bytes=cell_bytes,
+                      preview_rows=preview_rows, work_units=work_units, time_ms=time_ms,
+                      scratch_bytes=scratch_bytes, session_bytes=session_bytes, export_bytes=export_bytes)
+        self._policy = tuple((k, "s", str(v)) for k, v in policy.items() if v is not None)
+
+    def _request(self, op, text="", *, types=None, schemas=None, **options):
+        import json
+        args = list(self._policy)
+        for key, values in (("type", types), ("schema", schemas)):
+            if values:
+                args.extend((key, "s", f"{k}={v}") for k, v in values.items())
+        args.extend((k, "s", str(v)) for k, v in options.items() if v is not None)
+        response = _call("agent." + op, None, text, tuple(args))
+        return response if op == "stream" else ToolResult(json.loads(response))
+
+    def policy(self):
+        return self._request("policy")
+
+    def inspect(self, file="", *, offset=0, schemas=None):
+        return self._request("inspect", file, offset=offset, schemas=schemas)
+
+    def sql(self, query, *, keep_as=None, schemas=None, plan=False, no_prune=False):
+        return self._request("sql", query, name=keep_as, schemas=schemas, plan=int(plan), no_prune=int(no_prune))
+
+    run = sql
+
+    def table(self, name, *, types, thousands=None, null_token=None):
+        return self._request("table", name, types=types, thousands=thousands, null_token=null_token)
+
+    def result(self, name, *, batch_rows=2048):
+        return KeptResult(self, name, batch_rows)
+
+    def export(self, name, destination):
+        return self._request("export", name, destination=fspath(destination))
+
+    def forget(self, name):
+        return self._request("forget", name)

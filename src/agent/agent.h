@@ -20,6 +20,7 @@ typedef struct {
 } profile;
 typedef struct {
     source *src;
+    struct ag_reader *reader;
     uint64_t rows, device, inode, bytes;
     int64_t modified, nanos;
     profile cols[AUK_FIELDS];
@@ -34,6 +35,10 @@ typedef struct {
 } problem;
 typedef struct {
     const auk_agent_policy *policy;
+    const auk_agent_session *session;
+    const auk_agent_task *task;
+    struct ag_writer *writer;
+    int store, exports;
     const auk_agent_request *request;
     uint64_t start, units, scratch, discovery, scans, probes, pairs, matched;
     const stage *last;
@@ -51,6 +56,7 @@ typedef struct {
     auk_error error;
     json out;
 } agent;
+#include "session.h"
 agent *ag_current(void);
 auk_status ag_poll(agent *);
 auk_status ag_fail(agent *, const char *, const char *);

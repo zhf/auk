@@ -88,9 +88,9 @@ const char *r_type_name(dtype t, char *decimal) {
 
 bool r_type(dtype t) {
     return t.id == AUK_DECIMAL ? t.precision && t.precision <= 38 && t.scale <= t.precision
-                                : (t.id <= AUK_TIMESTAMP || r_integer(t) || t.id == AUK_FLOAT ||
-                                   (t.id >= AUK_TIMESTAMP_TZ && t.id <= AUK_SMALLINT)) &&
-                                      !t.precision && !t.scale;
+                               : (t.id <= AUK_TIMESTAMP || r_integer(t) || t.id == AUK_FLOAT ||
+                                  (t.id >= AUK_TIMESTAMP_TZ && t.id <= AUK_SMALLINT)) &&
+                                     !t.precision && !t.scale;
 }
 bool r_same(dtype a, dtype b) { return a.id == b.id && a.precision == b.precision && a.scale == b.scale; }
 static bool name_ok(const char *s) {
@@ -567,7 +567,7 @@ static bool csv_slices(csv *r, const auk_schema *s, cell *values) {
 }
 
 static auk_status csv_rows(FILE *f, const auk_schema *s, visitor emit, void *ctx, csv *r, auk_error *e,
-                            size_t limit) {
+                           size_t limit) {
 #ifdef AUK_AGENT
     r->allow_nul = ag_active();
 #endif
@@ -653,8 +653,8 @@ auk_status r_csv_range(const source *src, uint64_t begin, uint64_t end, visitor 
     if (!f) return AUK_IO;
     csv r = {.bounded = true, .remaining = end - begin, .input = malloc(CSV_BLOCK)};
     auk_status rc = !r.input                            ? AUK_NO_MEMORY
-                     : fseeko(f, (off_t)begin, SEEK_SET) ? AUK_IO
-                                                         : csv_rows(f, &src->spec.schema, emit, ctx, &r, NULL, 0);
+                    : fseeko(f, (off_t)begin, SEEK_SET) ? AUK_IO
+                                                        : csv_rows(f, &src->spec.schema, emit, ctx, &r, NULL, 0);
     free(r.input);
     free(r.buf);
     if ((fclose(f) || r.remaining) && !rc) rc = AUK_IO;
@@ -701,8 +701,7 @@ static bool suffix(const char *p, const char *ext) {
     size_t n = strlen(p), m = strlen(ext);
     return n >= m && !strcmp(p + n - m, ext);
 }
-auk_status auk_catalog_file(auk_catalog *c, const char *name, const char *path, const char *types,
-                              auk_error *e) {
+auk_status auk_catalog_file(auk_catalog *c, const char *name, const char *path, const char *types, auk_error *e) {
     if (e) *e = (auk_error){0};
     if (!path || !name || !c) return AUK_INVALID;
     source s = {0};
@@ -806,6 +805,7 @@ static auk_status segment(void *state, const auk_table *t) {
 auk_status r_scan(const source *s, visitor emit, void *ctx, auk_error *e, const scan_filter *filter) {
 #ifdef AUK_AGENT
     if (s->kind == R_META) return ag_metadata(s, emit, ctx);
+    if (s->kind == R_KEPT) return ag_kept_scan(s, emit, ctx);
 #endif
     if (s->kind == R_DB) {
         pair_scan scan = {emit, ctx, filter};

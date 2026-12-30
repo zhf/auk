@@ -25,16 +25,37 @@ int agent_cli(int argc, char **argv) {
     p.work_units = work;
     p.time_ms = time;
     p.scratch_bytes = scratch;
-    const char *schemas[16];
+    auk_agent_session session = auk_agent_session_defaults();
+    session.directory = getenv("AUK_AGENT_SESSION");
+    session.export_root = getenv("AUK_AGENT_EXPORT_ROOT");
+    size_t max = session.max_bytes, exports = session.export_bytes;
+    if (!setting("AUK_AGENT_SESSION_BYTES", &max) || !setting("AUK_AGENT_EXPORT_BYTES", &exports)) return 2;
+    session.max_bytes = max;
+    session.export_bytes = exports;
+    const char *schemas[16], *types[32];
+    auk_agent_task task = {.types = types};
     auk_agent_request r = {.schemas = schemas,
-                            .op = !strcmp(argv[1], "inspect")  ? AUK_INSPECT
-                                  : !strcmp(argv[1], "sql")    ? AUK_SQL
-                                  : !strcmp(argv[1], "policy") ? AUK_POLICY
+                           .op = !strcmp(argv[1], "table")     ? AUK_TABLE
+                                 : !strcmp(argv[1], "forget")  ? AUK_FORGET
+                                 : !strcmp(argv[1], "export")  ? AUK_EXPORT
+                                 : !strcmp(argv[1], "inspect") ? AUK_INSPECT
+                                 : !strcmp(argv[1], "sql")     ? AUK_SQL
+                                 : !strcmp(argv[1], "policy")  ? AUK_POLICY
                                                                : AUK_AGENT_HELP};
     for (int i = r.op == AUK_AGENT_HELP ? 3 : 2; i < argc; i++) {
         const char *arg = argv[i];
-        if (r.op == AUK_INSPECT && !strcmp(arg, "--offset") && i + 1 < argc &&
-            (!strcmp(argv[i + 1], "0") || cli_bytes(argv[i + 1], &r.offset)))
+        if (r.op == AUK_SQL && !strcmp(arg, "--keep-as") && !task.name && i + 1 < argc) task.name = argv[++i];
+        else if ((r.op == AUK_EXPORT || r.op == AUK_TABLE || r.op == AUK_FORGET) && i == 2) task.name = arg;
+        else if (r.op == AUK_EXPORT && !strcmp(arg, "--to") && i + 1 < argc && !task.destination)
+            task.destination = argv[++i];
+        else if (r.op == AUK_TABLE && !strcmp(arg, "--type") && i + 1 < argc && task.type_count < 32)
+            types[task.type_count++] = argv[++i];
+        else if (r.op == AUK_TABLE && !strcmp(arg, "--null-token") && i + 1 < argc && !task.null_token)
+            task.null_token = argv[++i];
+        else if (r.op == AUK_TABLE && !strcmp(arg, "--thousands") && i + 1 < argc && !task.thousands)
+            task.thousands = argv[++i];
+        else if (r.op == AUK_INSPECT && !strcmp(arg, "--offset") && i + 1 < argc &&
+                 (!strcmp(argv[i + 1], "0") || cli_bytes(argv[i + 1], &r.offset)))
             i++;
         else if ((r.op == AUK_SQL || r.op == AUK_INSPECT) && !strcmp(arg, "--schema") && i + 1 < argc &&
                  r.schema_count < 16)
@@ -49,7 +70,8 @@ int agent_cli(int argc, char **argv) {
         }
     }
     char *result = NULL;
-    auk_status rc = auk_agent_run(&p, &r, &result);
+    task.request = r;
+    auk_status rc = auk_agent_run_ex(&p, &session, &task, &result);
     if (!result) return 2;
     int written = puts(result);
     free(result);

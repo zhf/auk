@@ -4,6 +4,8 @@
 /* The host retains ownership of the policy and a cancelled call must
  * release all engine state before the same thread makes another call. */
 #include "auk_agent.h"
+#include "auk_arrow.h"
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +36,34 @@ static void input(const char *name, const char *content) {
     if (!f || fputs(content, f) < 0 || fclose(f)) exit(1);
 }
 
+static void kept(void) {
+    if (mkdir("private", 0700)) exit(1);
+    auk_agent_policy p = auk_agent_defaults();
+    auk_agent_session session = auk_agent_session_defaults();
+    session.directory = "private";
+    auk_agent_task t = {.name = "items_copy", .request = {.op = AUK_SQL, .sql = "SELECT i FROM range(6) t(i)"}};
+    char *json = NULL;
+    int ticks = 2;
+    p.cancelled = stop;
+    p.context = &ticks;
+    if (!auk_agent_run_ex(&p, &session, &t, &json) || !json || !strstr(json, "CANCELLED")) exit(1);
+    free(json);
+    p.cancelled = NULL;
+    if (auk_agent_run_ex(&p, &session, &t, &json) || !strstr(json, "\"result\":\"items_copy\"")) exit(1);
+    free(json);
+    struct ArrowArrayStream stream = {0};
+    if (auk_agent_stream(&p, &session, t.name, 2, &stream)) exit(1);
+    t.request = (auk_agent_request){.op = AUK_FORGET};
+    if (auk_agent_run_ex(&p, &session, &t, &json)) exit(1);
+    free(json);
+    /* Unlinking the name leaves an already-open reader intact. */
+    struct ArrowArray a = {0};
+    if (stream.get_next(&stream, &a) || a.length != 2) exit(1);
+    stream.release(&stream);
+    if (((const int64_t *)a.children[0]->buffers[1])[1] != 1) exit(1);
+    a.release(&a);
+    if (rmdir("private")) exit(1);
+}
 int main(void) {
     auk_agent_policy policy = auk_agent_defaults();
     int ticks = 17;
@@ -54,6 +84,7 @@ int main(void) {
     int calls = 0;
     char dir[] = "build-agent-test-XXXXXX";
     if (!mkdtemp(dir) || chdir(dir)) return 1;
+    kept();
     input("items.csv", "id\n1\n");
     input("next.csv", "id\n2\n");
     policy.cancelled = replace_file;

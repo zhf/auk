@@ -28,7 +28,7 @@ typedef struct {
     char name[AUK_NAME];
     auk_schema schema;
 } relation;
-typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED, R_META } source_kind;
+typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED, R_META, R_KEPT } source_kind;
 typedef struct {
     uint64_t length;
     size_t buffered;
@@ -37,6 +37,7 @@ typedef struct {
 } spool;
 typedef auk_status (*visitor)(void *, const cell *);
 typedef struct scan_filter scan_filter;
+struct read_window;
 struct column_store;
 typedef struct batch_query batch_query;
 typedef struct {
@@ -80,6 +81,11 @@ unsigned r_csv_split(const source *, unsigned, uint64_t *, visitor, void *, size
 auk_status r_csv_range(const source *, uint64_t, uint64_t, visitor, void *);
 #ifdef AUK_AGENT
 void ag_samples(const void *, const cell *);
+auk_status ag_kept_scan(const source *, visitor, void *);
+struct ag_reader;
+auk_status ag_reader_next(struct ag_reader *, const cell **);
+void ag_reader_free(struct ag_reader *);
+auk_status ag_reader_output(struct ag_reader *, const auk_schema *, auk_output **);
 auk_status ag_metadata(const source *, visitor, void *);
 #endif
 auk_status r_scan(const source *, visitor, void *, auk_error *, const scan_filter *);
@@ -326,7 +332,7 @@ static inline void r_release(workspace *w, void *ptr, size_t bytes) {
 /* A single-row expression context for the writable catalog adapter. */
 typedef struct r_projection r_projection;
 auk_status r_projection_open(const auk_catalog *, const auk_program *, const cell *, workspace *, auk_error *,
-                              r_projection **);
+                             r_projection **);
 auk_status r_project_row(r_projection *, const cell *, const cell *, bool *, cell *);
 void r_projection_close(r_projection *);
 
@@ -456,7 +462,7 @@ struct scan_filter {
  * The ordinary public API always returns a row iterator. */
 struct column_sink;
 auk_status r_run_into(const auk_catalog *, const auk_program *, const cell *, size_t, const auk_run_options *,
-                       auk_output **, auk_error *, struct column_sink *);
+                      auk_output **, auk_error *, struct column_sink *);
 
 /* A declined batch runs the original stage from the beginning. */
 struct batch_query {
@@ -491,6 +497,9 @@ auk_status r_encode(const cell *, const dtype *, int, uint64_t, record_row **);
 auk_status r_decode(const record_row *, const dtype *, int, cell *);
 auk_status r_sequential(FILE *, record_row **);
 auk_status r_read(int, uint64_t *, record_row **);
+#ifdef AUK_AGENT
+auk_status ag_read_record(int, uint64_t *, record_row **, size_t, struct read_window **, uint64_t);
+#endif
 auk_status r_write(FILE *, record_row *);
 auk_status r_spool_record(spool *, record_row *);
 bool r_top_candidate(const row_store *, const cell *, unsigned);

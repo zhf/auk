@@ -74,6 +74,7 @@ static const char *status_code(auk_status rc) {
     case AUK_ARGUMENT_COUNT: return "ARGUMENT_COUNT";
     case AUK_IO:
     case AUK_SPILL_IO: return "IO_ERROR";
+    case AUK_CORRUPT: return "CORRUPT";
     case AUK_INCOMPATIBLE: return "SCHEMA_CHANGED";
     default: return "QUERY_ERROR";
     }
@@ -145,6 +146,10 @@ static void trailer(agent *a, auk_run_stats stats, uint64_t count, size_t shown,
              stats.scanned, a->discovery, stats.peak_bytes, a->scratch);
     const stage *s = a->last;
     if (!explain && !s->concat) ag_write(j, ",\"matched_rows\":%" PRIu64, a->matched);
+    if (a->task->name) {
+        ag_write(j, ",\"result\":");
+        ag_quote(j, a->task->name);
+    }
     ag_write(j, ",\"warnings\":[");
     bool first = true;
     if (!explain && s->filter && !a->matched && a->scans && !s->concat) {
@@ -193,6 +198,7 @@ auk_status ag_result(agent *a, const auk_program *p, auk_output *o) {
     }
     ag_write(j, "],\"rows\":[");
     if (j->full) return ag_fail(a, "OUTPUT_LIMIT", "Column metadata exceeds the response limit");
+    if (a->task->name) TRY(ag_begin_keep(a, s, NULL));
     size_t start = j->n, shown = 0, short_cells = 0;
     uint64_t count = 0;
     bool room = true;
@@ -201,6 +207,7 @@ auk_status ag_result(agent *a, const auk_program *p, auk_output *o) {
         TRY(auk_output_next(o, &row));
         if (!row) break;
         count++;
+        if (a->task->name) TRY(ag_save_row(a, row, false));
         if (!room || shown >= a->policy->preview_rows) continue;
         size_t mark = j->n, shortened = 0;
         ag_write(j, "%s[", shown ? "," : "");

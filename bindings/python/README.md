@@ -20,3 +20,23 @@ Use `Database().connect()` for multiple connections to the same in-memory catalo
 Autocommit is the default. Use `transaction()` or explicit `begin()`, `commit()` and `rollback()`. Wrap `executemany` in a transaction for an atomic batch. Close rolls back an open transaction. A path ending in `.aukdb` opens a Auk catalog directory. Keep backups of important data during the preview. DuckDB database files are unsupported.
 
 Use lists or tuples for positional parameters and dictionaries for named ones. Python integers support signed 128-bit values. Use finite floats, Decimal up to 38 digits, Unicode strings without embedded NULs, date and datetime values. Aware datetimes use UTC. Out-of-range datetime results and sub-microsecond timestamps raise conversion errors. A SQL failure raises a subclass of `aukdb.Error` with a numeric `code`.
+
+## Agent tools and Arrow
+
+Use a read-only agent for local CSV and flat Parquet files. Supply existing directories for the inputs, private results and optional exports. The host chooses these grants. Each call returns a dictionary containing a bounded preview or structured errors.
+
+```python
+import aukdb
+
+db = aukdb.Agent("data", session="private", export_root="exports", preview_rows=5)
+response = db.run("SELECT store, SUM(price) AS total FROM sales GROUP BY store",
+                  keep_as="totals").tool_result()
+if "errors" not in response:
+    print(db.sql("SELECT COUNT(*) FROM totals"))
+    db.export("totals", "totals.parquet")
+    with db.result("totals", batch_rows=1024).batches() as reader:
+        for batch in reader:
+            print(batch.num_rows)
+```
+
+The optional PyArrow package supplies the Python batch reader. Call `db.result("totals").arrow()` to collect all batches into a table. Other Arrow consumers can use `__arrow_c_stream__` directly. Use `db.table("sales", types={"price": "decimal(12,2)"}, null_token="N/A")` to declare a CSV, `db.inspect()` for profiles and `db.forget("totals")` to remove a session result. SQL mistakes stay in the response. A missing or invalid stream raises an exception.

@@ -114,6 +114,7 @@ static auk_status describe(agent *a, const char *p, const char *end, char *sql, 
 
 static auk_status execute(agent *a, auk_program *p) {
     if (a->request->plan) p->explain = true;
+    if (p->explain && a->task->name) return ag_fail(a, "INVALID_REQUEST", "Cannot keep an execution plan");
     for (unsigned i = 0; i < p->stages && !p->explain; i++) {
         const stage *s = p->steps + i;
         if (s->right && !s->concat && p->joins[i].nested && !p->joins[i].predicate && !s->filter)
@@ -132,8 +133,8 @@ static auk_status execute(agent *a, auk_program *p) {
         }
     }
     auk_run_options opts = {.max_bytes = a->policy->memory_bytes,
-                             .no_prune = a->request->no_prune,
-                             .spill = a->policy->scratch_bytes > 0};
+                            .no_prune = a->request->no_prune,
+                            .spill = a->policy->scratch_bytes > 0};
     auk_output *out = NULL;
     auk_status rc = auk_run(a->cat, p, NULL, 0, &opts, &out, &a->error);
     if (!rc) rc = ag_result(a, p, out);
