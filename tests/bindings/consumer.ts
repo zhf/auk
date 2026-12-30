@@ -20,6 +20,9 @@ import { Agent, ToolResult } from "aukdb";
 async function tool(agent: Agent): Promise<ToolResult> {
     const result = await agent.sql("SELECT 42 AS x", {keepAs: "answer"});
     if (!result.errors) {
+        await agent.assert("SELECT x=42 FROM answer");
+        await agent.receipt("answer", "answer.receipt");
+        await agent.verify("answer.receipt");
         for await (const batch of agent.batches("answer")) {
             const values: Uint8Array = batch.columns[0].buffers[1];
             void values;

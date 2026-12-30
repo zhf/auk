@@ -10,7 +10,10 @@ typedef struct {
     int tables, macro_count;
     dtype types[R_PARAMS];
     cell values[R_PARAMS];
-    int params;
+    int params, examples;
+    char param_names[R_PARAMS][AUK_NAME];
+    const char *supplied[R_PARAMS], *example[R_PARAMS], *expect;
+    bool watch;
     const char *sql, *plan, *output;
     bool stats, header, pack, compile;
     auk_run_options options;
@@ -41,7 +44,8 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
     if (!a->pack && !a->compile && strcmp(argv[1], "query") && strcmp(argv[1], "run")) return AUK_INVALID;
     for (int i = 2; i < argc; i++) {
         const char *k = argv[i];
-        if (!strcmp(k, "--stats")) a->stats = true;
+        if (!strcmp(k, "--exit-code-if-rows") && !a->watch && !strcmp(argv[1], "run")) a->watch = true;
+        else if (!strcmp(k, "--stats")) a->stats = true;
         else if (!strcmp(k, "--spill")) a->options.spill = true;
         else if (!strcmp(k, "--no-prune")) a->options.no_prune = true;
         else if (!strcmp(k, "--header")) a->header = true;
@@ -63,6 +67,10 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
             else if (!strcmp(k, "--sql") && !a->sql) a->sql = v;
             else if (!strcmp(k, "--plan") && !a->plan) a->plan = v;
             else if (!strcmp(k, "--output") && !a->output) a->output = v;
+            else if (!strcmp(k, "--expect") && !a->expect && (a->compile || !strcmp(argv[1], "run")))
+                a->expect = v;
+            else if (!strcmp(k, "--example") && a->compile && a->examples < R_PARAMS)
+                a->example[a->examples++] = v;
             else if (!strcmp(k, "--memory-limit")) {
                 if (!cli_bytes(v, &a->options.max_bytes)) return AUK_INVALID;
             } else if (!strcmp(k, "--bind") || !strcmp(k, "--null") || !strcmp(k, "--param")) {
@@ -70,6 +78,11 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
                 int j = a->params++;
                 if (!strcmp(k, "--bind") && !a->compile) {
                     const char *sep = strchr(v, ':');
+                    const char *eq = strchr(v, '=');
+                    if (a->plan && eq && (!sep || eq < sep)) {
+                        a->supplied[j] = v;
+                        continue;
+                    }
                     if (sep) {
                         char buf[64] = {0};
                         if (sep - v >= 64) return AUK_INVALID;
@@ -79,12 +92,26 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
                     }
                     TRY(auk_datum_parse(a->types[j], v, &a->values[j]));
                 } else if (!strcmp(k, a->compile ? "--param" : "--null")) {
+                    if (a->compile) {
+                        const char *sep = strchr(v, ':');
+                        if (sep) {
+                            if (sep - v >= AUK_NAME) return AUK_INVALID;
+                            memcpy(a->param_names[j], v, (size_t)(sep - v));
+                            if (!r_param_name(a->param_names[j])) return AUK_INVALID;
+                            for (int h = 0; h < j; h++)
+                                if (!strcasecmp(a->param_names[j], a->param_names[h])) return AUK_INVALID;
+                            v = sep + 1;
+                        }
+                        if (j && !!sep != !!a->param_names[0][0]) return AUK_INVALID;
+                    }
                     TRY(auk_dtype_parse(v, &a->types[j]));
                     a->values[j].is_null = 1;
                 } else return AUK_INVALID;
             } else return AUK_INVALID;
         }
     }
+    if ((a->examples && !a->expect) || (a->compile && a->expect && a->examples != a->params))
+        return AUK_ARGUMENT_COUNT;
     if (a->macro_count && !a->sql) return AUK_INVALID;
     if (!a->sql && (a->dialect_set || a->order_set || a->sql_options.allow_non_integer_order ||
                     a->sql_options.null_on_division_by_zero))
@@ -94,55 +121,91 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
     if ((a->plan != NULL) != (!strcmp(argv[1], "run")) || !!a->sql == !!a->plan) return AUK_INVALID;
     return AUK_OK;
 }
-bool cli_print_text(const char *s, size_t n) {
+/* Names identify the original positional slots. Values are parsed
+ * only after the checked plan has supplied their declared types. */
+static auk_status bind_values(arguments *a, const auk_program *p) {
+    if ((unsigned)a->params != p->params) return AUK_ARGUMENT_COUNT;
+    bool named = p->params && p->param_names[0][0];
+    bool used[R_PARAMS] = {0};
+    for (int j = 0; j < a->params; j++) {
+        const char *v = a->compile ? a->example[j] : a->supplied[j];
+        if (!v) {
+            if (named || !r_same(a->types[j], p->args[j])) return AUK_BINDING;
+            continue;
+        }
+        unsigned slot = (unsigned)j;
+        if (named) {
+            const char *eq = strchr(v, '=');
+            if (!eq) return AUK_ARGUMENT_COUNT;
+            for (slot = 0; slot < p->params; slot++) {
+                const char *name = p->param_names[slot];
+                if (strlen(name) == (size_t)(eq - v) && !strncasecmp(name, v, (size_t)(eq - v))) break;
+            }
+            if (slot == p->params || used[slot]) return AUK_BINDING;
+            v = eq + 1;
+        } else if (!a->compile) return AUK_BINDING;
+        used[slot] = true;
+        TRY(auk_datum_parse(p->args[slot], v, &a->values[slot]));
+    }
+    return AUK_OK;
+}
+
+/* Compare an example as the normal CSV writer emits it. No additional
+ * result buffer or plan file is needed while the check is pending. */
+static bool emit(FILE *expected, const char *s, size_t n) {
+    if (!expected) return fwrite(s, 1, n, stdout) == n;
+    for (size_t i = 0; i < n; i++)
+        if (fgetc(expected) != (unsigned char)s[i]) return false;
+    return true;
+}
+static bool csv_text(FILE *f, const char *s, size_t n) {
     bool quote = !n || (n == 4 && !memcmp(s, "NULL", 4)) || memchr(s, '"', n) || memchr(s, ',', n) ||
                  memchr(s, '\n', n) || memchr(s, '\r', n);
-    if (!quote) return fwrite(s, 1, n, stdout) == n;
-    if (putchar('"') < 0) return false;
+    if (!quote) return emit(f, s, n);
+    if (!emit(f, "\"", 1)) return false;
     for (size_t i = 0; i < n; i++) {
-        if (s[i] == '"' && putchar('"') < 0) return false;
-        if (putchar((unsigned char)s[i]) < 0) return false;
+        if (s[i] == '"' && !emit(f, "\"", 1)) return false;
+        if (!emit(f, s + i, 1)) return false;
     }
-    return putchar('"') >= 0;
+    return emit(f, "\"", 1);
 }
-static bool print_cell(dtype t, cell x) {
-    if (x.is_null) return fputs("NULL", stdout) >= 0;
-    if (t.id == AUK_TEXT) return cli_print_text(x.as.text, x.length);
+bool cli_print_text(const char *s, size_t n) { return csv_text(NULL, s, n); }
+
+static bool print_cell(FILE *f, dtype t, cell x) {
+    if (x.is_null) return emit(f, "NULL", 4);
+    if (t.id == AUK_TEXT) return csv_text(f, x.as.text, x.length);
     char buf[R_SCRATCH];
     if (t.id == AUK_TIMESTAMP_NS && x.as.i % 1000 == 0) {
         x.as.i /= 1000;
         t = KIND(AUK_TIMESTAMP);
     }
     if (t.id == AUK_DATE || (t.id == AUK_TIMESTAMP && auk_valid_time(AUK_TIMESTAMP, x.as.i)))
-        return !auk_format_temporal((auk_type)t.id, x.as.i, buf, sizeof(buf)) && fputs(buf, stdout) >= 0;
-    if (t.id == AUK_DECIMAL && !r_wide_decimal(t) && t.scale) {
-        int64_t v = x.as.i < 0 ? -x.as.i : x.as.i, scale = r_power(t.scale);
-        return printf("%s%" PRId64 ".%0*" PRId64, x.as.i < 0 ? "-" : "", v / scale, (int)t.scale, v % scale) >= 0;
-    }
+        return !auk_format_temporal((auk_type)t.id, x.as.i, buf, sizeof(buf)) && emit(f, buf, strlen(buf));
     cell text;
-    return !r_cast(x, t, KIND(AUK_TEXT), &text, buf, true) &&
-           fwrite(text.as.text, 1, text.length, stdout) == text.length;
+    return !r_cast(x, t, KIND(AUK_TEXT), &text, buf, true) && emit(f, text.as.text, text.length);
 }
 
-static auk_status print_output(auk_output *o, bool header, bool stats) {
+static auk_status print_output(auk_output *o, bool header, bool stats, FILE *expected, size_t *count) {
     const auk_schema *s = auk_output_schema(o);
-    size_t rows = 0;
     for (;;) {
         const cell *row = NULL;
         if (!header) {
             TRY(auk_output_next(o, &row));
             if (!row) break;
-            rows++;
+            ++*count;
         }
         for (unsigned j = 0; j < s->count; j++) {
-            if (j && putchar(',') < 0) return AUK_IO;
+            if (j && !emit(expected, ",", 1)) return AUK_IO;
             const auk_field *f = s->fields + j;
-            if (!(header ? cli_print_text(f->name, strlen(f->name)) : print_cell(f->type, row[j]))) return AUK_IO;
+            if (!(header ? csv_text(expected, f->name, strlen(f->name)) : print_cell(expected, f->type, row[j])))
+                return AUK_IO;
         }
-        if (putchar('\n') < 0) return AUK_IO;
+        if (!emit(expected, "\n", 1)) return AUK_IO;
         header = false;
     }
-    if (fflush(stdout)) return AUK_IO;
+    if (expected && (fgetc(expected) != EOF || ferror(expected))) return AUK_IO;
+    if (!expected && fflush(stdout)) return AUK_IO;
+    size_t rows = *count;
     if (stats) {
         auk_run_stats m = auk_output_stats(o);
         fprintf(stderr,
@@ -162,6 +225,7 @@ int r_cli(int argc, char **argv) {
     auk_catalog *catalog = NULL;
     auk_program *p = NULL;
     auk_output *o = NULL;
+    size_t rows = 0;
     if (!rc) rc = auk_catalog_create(&catalog);
 #ifndef AUK_RUNTIME
     for (int i = 0; i < a.macro_count && !rc; ++i) rc = auk_catalog_macro(catalog, a.macros[i], &e);
@@ -175,17 +239,30 @@ int r_cli(int argc, char **argv) {
     }
     if (!rc && a.pack) rc = auk_catalog_pack(catalog, a.names[0], a.output, &e);
     else if (!rc) {
-        if (a.plan) rc = auk_program_load(catalog, a.plan, &p);
+        if (a.plan) rc = r_load_plan(catalog, a.plan, &p, &e.message);
 #ifndef AUK_RUNTIME
         else rc = auk_compile_ex(catalog, a.sql, a.types, a.params, &a.sql_options, &p, &e);
 #endif
-        if (!rc && a.compile) rc = auk_program_save(p, a.output);
-        else if (!rc) {
-            if ((unsigned)a.params != p->params) rc = AUK_ARGUMENT_COUNT;
-            for (int i = 0; i < a.params && !rc; i++)
-                if (!r_same(a.types[i], p->args[i])) rc = AUK_BINDING;
+        if (!rc && a.compile) memcpy(p->param_names, a.param_names, sizeof(a.param_names));
+        if (!rc && (!a.compile || a.expect)) {
+            rc = bind_values(&a, p);
             if (!rc) rc = auk_run(catalog, p, a.values, a.params, &a.options, &o, &e);
-            if (!rc) rc = print_output(o, a.header, a.stats);
+            if (!rc) {
+                FILE *expected = a.expect ? fopen(a.expect, "rb") : NULL;
+                if (a.expect && !expected) {
+                    rc = AUK_IO;
+                    e.message = "cannot open expected CSV";
+                } else rc = print_output(o, a.header, a.stats, expected, &rows);
+                if (expected) {
+                    if (fclose(expected)) rc = AUK_IO;
+                    if (rc == AUK_IO)
+                        e.message = r_detail("EXAMPLE_MISMATCH expected CSV differs near result row %zu", rows);
+                }
+            }
+        }
+        if (!rc && a.compile) {
+            rc = auk_program_save(p, a.output);
+            if (!rc && a.expect) fprintf(stderr, "example matched %zu rows\n", rows);
         }
     }
     if (rc) {
@@ -205,7 +282,7 @@ int r_cli(int argc, char **argv) {
     auk_output_destroy(o);
     auk_program_destroy(p);
     auk_catalog_destroy(catalog);
-    return rc ? 1 : 0;
+    return rc ? 1 : a.watch && rows ? 3 : 0;
 }
 #ifdef AUK_RUNTIME
 int main(int argc, char **argv) {
@@ -215,7 +292,7 @@ int main(int argc, char **argv) {
     }
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("auk-runtime run --plan FILE [--table NAME=PATH] [--schema NAME=TYPES] [--bind "
-             "TYPE:VALUE]");
+             "TYPE:VALUE or NAME=VALUE] [--expect CSV] [--exit-code-if-rows]");
         return 0;
     }
     return r_cli(argc, argv);

@@ -11,6 +11,7 @@ typedef struct {
 } ag_rule;
 enum { AG_ISO = 1, AG_DMY = 2 };
 uint64_t ag_now_ms(void);
+auk_status ag_isolated(agent *, auk_status (*)(agent *, int, void *), void *);
 auk_status ag_session_open(agent *);
 void ag_session_close(agent *);
 auk_status ag_publish(agent *);

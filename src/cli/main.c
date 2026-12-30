@@ -217,7 +217,8 @@ int r_cli(int argc, char **argv);
 int main(int argc, char **argv) {
 #ifdef AUK_AGENT
     int agent_cli(int, char **);
-    if (argc >= 2 && (!strcmp(argv[1], "table") || !strcmp(argv[1], "forget") ||
+    if (argc >= 2 && (!strcmp(argv[1], "assert") || !strcmp(argv[1], "receipt") || !strcmp(argv[1], "verify") ||
+                      !strcmp(argv[1], "table") || !strcmp(argv[1], "forget") ||
                       (!strcmp(argv[1], "export") &&
                        (getenv("AUK_AGENT_SESSION") || getenv("AUK_AGENT_ROOT") ||
                         getenv("AUK_AGENT_EXPORT_ROOT") || (argc > 3 && !strcmp(argv[3], "--to")))) ||
@@ -257,35 +258,37 @@ int main(int argc, char **argv) {
     if (argc >= 4 && !strcmp(argv[1], "--dialect") && !strcmp(argv[3], "query")) return query(argc, argv, argv[2]);
     bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
     if (help) puts("Auk " AUK_VERSION "  " AUK_HOMEPAGE "\nAgent interface: auk help --agent");
-    fputs("Usage: auk query --input FILE --sql SQL [--bind INTEGER ...] [--no-prune]\n"
-          "       [--lookup FILE] [--format csv|parquet|auk] [--dialect native|duckdb|postgres]\n"
-          "       [--amount-type bigint|double|boolean|text|date|timestamp] [--lookup-type TYPE]\n"
-          "       [--memory-limit BYTES] [--spill] [--stats]\n"
-          "       auk query [--table NAME=PATH] [--schema NAME=TYPES] --sql SQL [--bind TYPE:VALUE] [--header]\n"
-          "       [--dialect native|duckdb] [--null-order first|last] [--null-on-division-by-zero] "
-          "[--allow-constant-order]\n"
-          "       auk pack --table NAME=PATH [--schema NAME=TYPES] --output FILE.aukpack\n"
-          "       auk compile [--table NAME=PATH] --sql SQL [--param TYPE] --output PLAN\n"
-          "       auk run [--table NAME=PATH] --plan PLAN [--bind TYPE:VALUE]\n"
-          "       auk create DB [--input FILE] [--amount-type TYPE] | append DB --input FILE\n"
-          "       auk info DB | export DB | compact DB --output NEW_DB\n"
-          "       auk demo [--no-prune] | --version | --help\n"
-          "CSV and Parquet queries stream the primary input. Use --input - for CSV stdin.\n"
-          "CSV requires event_id,amount. IDs and default amounts are BIGINT. Empty fields are NULL.\n"
-          "--spill uses a disk index for CSV and Parquet lookups and spills groups, top-K and output.\n"
-          "--stats prints row count, spill runs, bytes written and disk lookup size to stderr.\n"
-          "Files ending in .auk open a committed database snapshot.\n"
-          "Files ending in .parquet use flat INT64 event_id and amount columns.\n"
-          "For a single Parquet range query, --parquet-pushdown skips unused amount chunks.\n"
-          "SQL: SELECT COUNT(*) FROM events WHERE event_id >= ? AND event_id < ?\n"
-          "SELECT MIN(amount), MAX(amount), COUNT(amount), CAST(SUM(amount) AS BIGINT) FROM events\n"
-          "SELECT event_id, COALESCE(amount,0)*1.5, amount>0 FROM events WHERE amount IS NOT NULL\n"
-          "SELECT event_id % 32, COUNT(*) FROM events GROUP BY event_id % 32\n"
-          "SELECT event_id, amount FROM events ORDER BY amount DESC, event_id LIMIT 10\n"
-          "SELECT e.event_id, l.amount FROM events e LEFT JOIN lookup l ON e.event_id=l.event_id\n"
-          "The postgres profile uses $1, $2, ... for parameters.\n"
-          "Groups and top-K also accept the range filter. Bind each ? in order.\n"
-          "Output has comma-separated values, NULL for missing values and no header.\n",
-          help ? stdout : stderr);
+    fputs(
+        "Usage: auk query --input FILE --sql SQL [--bind INTEGER ...] [--no-prune]\n"
+        "       [--lookup FILE] [--format csv|parquet|auk] [--dialect native|duckdb|postgres]\n"
+        "       [--amount-type bigint|double|boolean|text|date|timestamp] [--lookup-type TYPE]\n"
+        "       [--memory-limit BYTES] [--spill] [--stats]\n"
+        "       auk query [--table NAME=PATH] [--schema NAME=TYPES] --sql SQL [--bind TYPE:VALUE] [--header]\n"
+        "       [--dialect native|duckdb] [--null-order first|last] [--null-on-division-by-zero] "
+        "[--allow-constant-order]\n"
+        "       auk pack --table NAME=PATH [--schema NAME=TYPES] --output FILE.aukpack\n"
+        "       auk compile [--table NAME=PATH] --sql SQL [--param NAME:TYPE] --output PLAN [--example NAME=VALUE "
+        "--expect CSV]\n"
+        "       auk run [--table NAME=PATH] --plan PLAN [--bind TYPE:VALUE or NAME=VALUE] [--exit-code-if-rows]\n"
+        "       auk create DB [--input FILE] [--amount-type TYPE] | append DB --input FILE\n"
+        "       auk info DB | export DB | compact DB --output NEW_DB\n"
+        "       auk demo [--no-prune] | --version | --help\n"
+        "CSV and Parquet queries stream the primary input. Use --input - for CSV stdin.\n"
+        "CSV requires event_id,amount. IDs and default amounts are BIGINT. Empty fields are NULL.\n"
+        "--spill uses a disk index for CSV and Parquet lookups and spills groups, top-K and output.\n"
+        "--stats prints row count, spill runs, bytes written and disk lookup size to stderr.\n"
+        "Files ending in .auk open a committed database snapshot.\n"
+        "Files ending in .parquet use flat INT64 event_id and amount columns.\n"
+        "For a single Parquet range query, --parquet-pushdown skips unused amount chunks.\n"
+        "SQL: SELECT COUNT(*) FROM events WHERE event_id >= ? AND event_id < ?\n"
+        "SELECT MIN(amount), MAX(amount), COUNT(amount), CAST(SUM(amount) AS BIGINT) FROM events\n"
+        "SELECT event_id, COALESCE(amount,0)*1.5, amount>0 FROM events WHERE amount IS NOT NULL\n"
+        "SELECT event_id % 32, COUNT(*) FROM events GROUP BY event_id % 32\n"
+        "SELECT event_id, amount FROM events ORDER BY amount DESC, event_id LIMIT 10\n"
+        "SELECT e.event_id, l.amount FROM events e LEFT JOIN lookup l ON e.event_id=l.event_id\n"
+        "The postgres profile uses $1, $2, ... for parameters.\n"
+        "Groups and top-K also accept the range filter. Bind each ? in order.\n"
+        "Output has comma-separated values, NULL for missing values and no header.\n",
+        help ? stdout : stderr);
     return help ? 0 : 2;
 }

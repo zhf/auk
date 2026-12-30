@@ -74,6 +74,9 @@ export class Agent {
     plan?: boolean; noPrune?: boolean}): Promise<ToolResult>;
   table(name: string, options: {types: Record<string, string>; thousands?: string; nullToken?: string}): Promise<ToolResult>;
   export(name: string, destination: string): Promise<ToolResult>;
+  assert(...assertions: string[]): Promise<ToolResult>;
+  receipt(name: string, destination: string): Promise<ToolResult>;
+  verify(file: string): Promise<ToolResult>;
   forget(name: string): Promise<ToolResult>;
   batches(name: string, options?: {batchRows?: number}): AsyncIterableIterator<ArrowBatch>;
 }

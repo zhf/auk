@@ -40,3 +40,13 @@ if "errors" not in response:
 ```
 
 The optional PyArrow package supplies the Python batch reader. Call `db.result("totals").arrow()` to collect all batches into a table. Other Arrow consumers can use `__arrow_c_stream__` directly. Use `db.table("sales", types={"price": "decimal(12,2)"}, null_token="N/A")` to declare a CSV, `db.inspect()` for profiles and `db.forget("totals")` to remove a session result. SQL mistakes stay in the response. A missing or invalid stream raises an exception.
+
+## Check and reproduce a result
+
+With the same agent and its retained table, run these calls before forgetting the result. Check each response for errors before continuing. Verification uses a private scratch directory and the original inputs. Receipts contain SQL literals, so review them before sharing.
+
+```python
+db.assert_sql("SELECT COUNT(*) > 0 FROM totals")
+db.receipt("totals", "sales.receipt")
+print(db.verify("sales.receipt"))
+```

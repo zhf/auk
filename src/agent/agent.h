@@ -3,6 +3,7 @@
 #include "auk_agent.h"
 #include "catalog.h"
 #include "lex.h"
+#include "digest.h"
 
 enum { AG_SAMPLES = 8, AG_SAMPLE_BYTES = 64, AG_ERRORS = 6, AG_NAMES = 4 };
 typedef struct {
@@ -54,9 +55,29 @@ typedef struct {
     char names[R_TABLES][AUK_NAME];
     problem problems[AG_ERRORS];
     auk_error error;
-    json out;
+    json out, trace;
+    ag_digest fingerprint;
+    char result_hash[65];
+    unsigned step, trace_count;
+    bool assertion;
+    const char *expected_hash;
 } agent;
 #include "session.h"
+enum { AG_TRACE_BYTES = 2 * 1024 * 1024, AG_TRACE_STEPS = 128 };
+auk_status ag_trace_start(agent *, const auk_program *);
+auk_status ag_trace_finish(agent *);
+auk_status ag_trace_merge(agent *, const char *, size_t);
+auk_status ag_check_assertion(agent *, auk_output *);
+auk_status ag_assertions(agent *);
+auk_status ag_receipt(agent *);
+auk_status ag_verify(agent *);
+auk_status ag_child(agent *, const auk_agent_task *, int, bool, const char *);
+auk_status ag_store_assertions(agent *);
+const char *ag_inherited(const table_info *);
+auk_status ag_get_recipe(agent *, const char *);
+void ag_hash_schema(ag_digest *, const auk_schema *);
+void ag_hash_row(ag_digest *, const auk_schema *, const cell *, bool);
+
 agent *ag_current(void);
 auk_status ag_poll(agent *);
 auk_status ag_fail(agent *, const char *, const char *);

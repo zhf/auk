@@ -91,8 +91,7 @@ auk_status r_union_schema(const auk_program *p, const stage *s, auk_schema *sche
             int width = (left > right ? left : right) + scale;
             schema->fields[i].type = (dtype){AUK_DECIMAL, (uint8_t)(width > 38 ? 38 : width), (uint8_t)scale};
         } else if (r_integer(a) && r_integer(b))
-            schema->fields[i].type =
-                KIND(a.id == AUK_HUGEINT || b.id == AUK_HUGEINT ? AUK_HUGEINT : AUK_BIGINT);
+            schema->fields[i].type = KIND(a.id == AUK_HUGEINT || b.id == AUK_HUGEINT ? AUK_HUGEINT : AUK_BIGINT);
         else return AUK_BINDING;
     }
     return AUK_OK;
@@ -190,8 +189,7 @@ auk_status r_infer(const auk_program *p, const stage *s, ins *n) {
         t = KIND(AUK_BOOLEAN);
         break;
     case OP_SUBSTRING:
-        if ((a->type.id != AUK_TEXT && !null_literal(a)) || n->val < 1 || n->val > UINT32_MAX)
-            return AUK_BINDING;
+        if ((a->type.id != AUK_TEXT && !null_literal(a)) || n->val < 1 || n->val > UINT32_MAX) return AUK_BINDING;
         t = KIND(AUK_TEXT);
         arity = 1;
         break;
@@ -211,6 +209,14 @@ auk_status r_infer(const auk_program *p, const stage *s, ins *n) {
         arity = 1;
         t = KIND(AUK_DOUBLE);
         break;
+#ifdef AUK_AGENT
+    case OP_ROUND:
+        if (!numeric(a->type) || n->val < 0 || n->val > 38) return AUK_BINDING;
+        arity = 1;
+        t = a->type;
+        if (t.id == AUK_DECIMAL && n->val < t.scale) t.scale = (uint8_t)n->val;
+        break;
+#endif
     case OP_ABS:
     case OP_NEG:
     case OP_SUM:
@@ -291,11 +297,11 @@ auk_status r_infer(const auk_program *p, const stage *s, ins *n) {
                 int left = a->type.id == AUK_SMALLINT  ? 5
                            : a->type.id == AUK_INTEGER ? 10
                            : a->type.id == AUK_BIGINT  ? 19
-                                                        : a->type.precision;
+                                                       : a->type.precision;
                 int right = b->type.id == AUK_SMALLINT  ? 5
                             : b->type.id == AUK_INTEGER ? 10
                             : b->type.id == AUK_BIGINT  ? 19
-                                                         : b->type.precision;
+                                                        : b->type.precision;
                 int width;
                 if (n->op == OP_MUL) {
                     width = left + right;
@@ -425,6 +431,26 @@ auk_status r_eval_op(const auk_program *p, const ins *n, cell x, cell y, cell *o
         out->as.i = !r_wide(x, a);
         return AUK_OK;
     }
+#ifdef AUK_AGENT
+    if (n->op == OP_ROUND) {
+        if (r_real(a)) {
+            double scale = (double)r_pow128((int)n->val);
+            double v = x.as.real * scale;
+            if (isfinite(v)) v = round(v) / scale;
+            else v = x.as.real;
+            if (a.id == AUK_FLOAT) return r_float(v, out);
+            out->as.real = v;
+            return AUK_OK;
+        }
+        if (a.id == AUK_DECIMAL && t.scale < a.scale) {
+            __int128 v = r_wide(x, a), unit = r_pow128(a.scale - t.scale);
+            __int128 rem = v % unit;
+            return r_narrow(v / unit + (rem >= unit / 2) - (rem <= -unit / 2), t, out, buf);
+        }
+        *out = x;
+        return AUK_OK;
+    }
+#endif
     if (n->op == OP_ABS) {
         if (r_real(a)) {
             out->as.real = fabs(x.as.real);
@@ -802,7 +828,23 @@ auk_status r_check_program(const auk_catalog *c, const auk_program *p, const cha
         const relation *r = p->refs + i;
         if (!memchr(r->name, 0, AUK_NAME) || !r->name[0] || !r_schema(&r->schema, true)) return AUK_INCOMPATIBLE;
         source *s = r_find(c, r->name);
-        if (!s || !r_equal_schema(&s->spec.schema, &r->schema)) return AUK_INCOMPATIBLE;
+        if (!s) {
+            if (reason) *reason = r_detail("PLAN_INCOMPATIBLE missing table %s", r->name);
+            return AUK_INCOMPATIBLE;
+        }
+        if (!r_equal_schema(&s->spec.schema, &r->schema)) {
+            if (reason) {
+                const auk_schema *have = &s->spec.schema;
+                unsigned j = 0;
+                while (j < r->schema.count && j < have->count &&
+                       !strcmp(r->schema.fields[j].name, have->fields[j].name) &&
+                       r_same(r->schema.fields[j].type, have->fields[j].type))
+                    j++;
+                *reason = r_detail("PLAN_INCOMPATIBLE schema changed at %s.%s (column %u)", r->name,
+                                   j < r->schema.count ? r->schema.fields[j].name : have->fields[j].name, j + 1);
+            }
+            return AUK_INCOMPATIBLE;
+        }
     }
     unsigned pos = 1;
     for (unsigned i = 0; i < p->stages; i++) {
@@ -838,13 +880,15 @@ static auk_status unpack(FILE *f, auk_program *p, size_t left) {
 }
 static auk_status save(FILE *f, void *arg) {
     auk_program *p = arg;
-    plan_header h = {"AUK_PLAN", 4, sizeof(*p), auk_crc32((uint8_t *)p, sizeof(*p)), sizeof(ins)};
+    bool named = p->params && p->param_names[0][0];
+    uint32_t size = named ? sizeof(*p) : offsetof(auk_program, param_names);
+    plan_header h = {"AUK_PLAN", named ? 5u : 4u, size, auk_crc32((uint8_t *)p, size), sizeof(ins)};
     if (fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return AUK_IO;
     const uint8_t *src = (const uint8_t *)p;
-    for (size_t i = 0; i < sizeof(*p);) {
+    for (size_t i = 0; i < size;) {
         size_t n = 1;
         bool zero = !src[i];
-        while (n < 128 && n < sizeof(*p) - i && (!src[i + n]) == zero) n++;
+        while (n < 128 && n < size - i && (!src[i + n]) == zero) n++;
         if (fputc((int)(n - 1) + (zero ? 128 : 0), f) == EOF || (!zero && fwrite(src + i, 1, n, f) != n))
             return AUK_IO;
         i += n;
@@ -855,7 +899,28 @@ auk_status auk_program_save(const auk_program *p, const char *path) {
     if (!p) return AUK_INVALID;
     return r_publish(path, save, (void *)p);
 }
+bool r_param_name(const char *s) {
+    if (!*s || !memchr(s, 0, AUK_NAME)) return false;
+    for (unsigned j = 0; s[j]; j++) {
+        unsigned char ch = s[j];
+        if (ch != '_' && (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (!j || ch < '0' || ch > '9'))
+            return false;
+    }
+    return true;
+}
+static bool names_valid(const auk_program *p) {
+    if (!p->params || p->params > R_PARAMS) return false;
+    for (unsigned i = 0; i < p->params; i++) {
+        if (!r_param_name(p->param_names[i])) return false;
+        for (unsigned j = 0; j < i; j++)
+            if (!strcasecmp(p->param_names[i], p->param_names[j])) return false;
+    }
+    return true;
+}
 auk_status auk_program_load(const auk_catalog *c, const char *path, auk_program **out) {
+    return r_load_plan(c, path, out, NULL);
+}
+auk_status r_load_plan(const auk_catalog *c, const char *path, auk_program **out, const char **reason) {
     if (!out) return AUK_INVALID;
     *out = NULL;
     if (!c || !path) return AUK_INVALID;
@@ -868,12 +933,14 @@ auk_status auk_program_load(const auk_catalog *c, const char *path, auk_program 
         ((h.version == 1 && h.length == offsetof(auk_program, features)) ||
          (h.version == 2 && h.length == offsetof(auk_program, options)) ||
          (h.version == 3 && h.length == offsetof(auk_program, joins)) ||
-         (h.version == 4 && h.length == sizeof(*p))) &&
+         (h.version == 4 && h.length == offsetof(auk_program, param_names)) ||
+         (h.version == 5 && h.length == sizeof(*p))) &&
         h.layout == sizeof(ins)) {
         p = calloc(1, sizeof(*p));
         if (!p) rc = AUK_NO_MEMORY;
         else if (unpack(f, p, h.length) || auk_crc32((uint8_t *)p, h.length) != h.crc) rc = AUK_CORRUPT;
-        else if (!r_verify(c, p)) rc = AUK_OK;
+        else if (h.version == 5 && !names_valid(p)) rc = AUK_CORRUPT;
+        else if (!r_check_program(c, p, reason)) rc = AUK_OK;
     }
     fclose(f);
     if (rc) free(p);

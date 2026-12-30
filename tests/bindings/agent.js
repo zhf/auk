@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
   assert.equal((await db.policy()).preview_rows, 2);
   assert.equal((await db.sql('DROP TABLE sales')).errors[0].code, 'READ_ONLY');
   assert.deepEqual((await db.sql('SELECT record_number FROM sales_rejects')).rows, [['4']]);
+  assert.equal((await db.verify('sale.receipt')).verified, true);
   const prices = [];
   for await (const batch of db.batches('purchases', {batchRows: 1})) {
     assert.equal(batch.length, 1);
@@ -21,4 +22,6 @@ const assert = require('node:assert/strict');
   assert.equal(result.row_count, 512);
   assert.equal(result.rows_returned, 2);
   assert.equal(result.result, 'numbers');
+  assert.equal((await db.assert('SELECT COUNT(*)=512 FROM numbers')).passed, true);
+  assert.equal((await db.receipt('numbers', 'numbers.receipt')).assertions, 1);
 })().catch(error => { console.error(error); process.exitCode = 1; });

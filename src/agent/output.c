@@ -46,6 +46,19 @@ bool ag_value(json *j, dtype t, cell x, size_t cap) {
         ag_fail(ag_current(), "CONVERSION", "Cannot represent a result value");
         return false;
     }
+    /* Suppress binary conversion tails in previews only if the
+     * shorter representation converts back to exactly the same double. */
+    char shorter[R_SCRATCH];
+    if (t.id == AUK_DOUBLE && text.length > 15) {
+        for (int digits = 15; digits <= 16; digits++) {
+            int n = snprintf(shorter, sizeof(shorter), "%.*g", digits, x.as.real);
+            if (n > 0 && (unsigned)n < text.length && strtod(shorter, NULL) == x.as.real) {
+                text.as.text = shorter;
+                text.length = (unsigned)n;
+                break;
+            }
+        }
+    }
     const char *s = text.as.text;
     size_t n = text.length;
     if (t.id != AUK_TEXT || n <= cap) {
@@ -128,7 +141,9 @@ void ag_error(agent *a, auk_status rc) {
             ag_write(j, ",\"offset\":%zu", a->error.offset);
         put(j, '}');
     }
-    ag_write(j, "],\"scanned_rows\":%" PRIu64 ",\"discovery_rows\":%" PRIu64 "}", a->scans, a->discovery);
+    put(j, ']');
+    if (a->step) ag_write(j, ",\"step\":%u", a->step);
+    ag_write(j, ",\"scanned_rows\":%" PRIu64 ",\"discovery_rows\":%" PRIu64 "}", a->scans, a->discovery);
     if (j->full) {
         ag_reset(j, 0);
         ag_write(j, "{\"version\":1,\"errors\":[{\"code\":\"%s\"}],\"truncated\":true}", code);

@@ -16,7 +16,18 @@ typedef struct {
     void *context;
 } auk_agent_policy;
 
-typedef enum { AUK_INSPECT, AUK_SQL, AUK_POLICY, AUK_AGENT_HELP, AUK_TABLE, AUK_EXPORT, AUK_FORGET } auk_agent_op;
+typedef enum {
+    AUK_INSPECT,
+    AUK_SQL,
+    AUK_POLICY,
+    AUK_AGENT_HELP,
+    AUK_TABLE,
+    AUK_EXPORT,
+    AUK_FORGET,
+    AUK_ASSERT,
+    AUK_RECEIPT,
+    AUK_VERIFY
+} auk_agent_op;
 typedef struct {
     const char *sql;
     const char *file;            /* Optional single basename for inspection. */
@@ -34,10 +45,16 @@ typedef struct {
 } auk_agent_session;
 typedef struct {
     auk_agent_request request;
-    const char *name;         /* SQL keep-as target or table, export or forget name */
-    const char *destination;  /* Export basename */
-    const char *const *types; /* column=type for CSV declarations */
-    size_t type_count;
+    const char *name;        /* SQL keep-as target or table, export or forget name */
+    const char *destination; /* Export basename */
+    union {
+        const char *const *types;      /* column=type for CSV declarations */
+        const char *const *assertions; /* AUK_ASSERT SQL strings */
+    };
+    union {
+        size_t type_count;
+        size_t assertion_count;
+    };
     const char *thousands, *null_token;
 } auk_agent_task;
 

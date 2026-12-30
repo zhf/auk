@@ -371,6 +371,7 @@ class Agent:
     def _request(self, op, text="", *, types=None, schemas=None, **options):
         import json
         args = list(self._policy)
+        args.extend(("assertion", "s", sql) for sql in options.pop("assertions", ()))
         for key, values in (("type", types), ("schema", schemas)):
             if values:
                 args.extend((key, "s", f"{k}={v}") for k, v in values.items())
@@ -397,6 +398,15 @@ class Agent:
 
     def export(self, name, destination):
         return self._request("export", name, destination=fspath(destination))
+
+    def assert_sql(self, *queries):
+        return self._request("assert", assertions=queries)
+
+    def receipt(self, name, destination):
+        return self._request("receipt", name, destination=fspath(destination))
+
+    def verify(self, file):
+        return self._request("verify", fspath(file))
 
     def forget(self, name):
         return self._request("forget", name)

@@ -167,6 +167,7 @@ auk_status ag_table(agent *a) {
         if (declare(&c, t->types[i], &seen))
             return ag_fail(a, "INVALID_SCHEMA", "Unknown column, duplicate declaration or unsupported type");
     for (unsigned i = 0; i < c.schema.count; i++) raw.spec.schema.fields[i].type = KIND(AUK_TEXT);
+    TRY(ag_trace_start(a, NULL));
     TRY(ag_begin_keep(a, &c.schema, rule));
     TRY(r_scan(&raw, convert_one, &c, &a->error, NULL));
     ag_write(&a->out,

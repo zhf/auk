@@ -30,13 +30,14 @@ typedef struct ag_writer {
     dtype types[AUK_FIELDS];
     int dir;
     char temp[80], dest[256];
-    bool exporting, forget;
+    bool exporting, forget, checks;
 } writer;
 
 typedef struct ag_reader {
     header h;
     auk_schema schema;
     dtype types[AUK_FIELDS];
+    char *trace;
     record_row *row;
     struct read_window *window;
     cell fields[AUK_FIELDS];
@@ -76,22 +77,25 @@ auk_status ag_session_open(agent *a) {
     const auk_agent_task *t = a->task;
     auk_agent_op op = t->request.op;
     if (!s || !s->directory) {
-        if (t->name || op == AUK_EXPORT || op == AUK_TABLE || op == AUK_FORGET)
+        if (t->name || op == AUK_EXPORT || op == AUK_TABLE || op == AUK_FORGET || op == AUK_RECEIPT ||
+            op == AUK_VERIFY)
             return ag_fail(a, "SESSION_REQUIRED", "The host must grant a private session directory");
         return AUK_OK;
     }
-    if ((t->name || op == AUK_TABLE || op == AUK_EXPORT || op == AUK_FORGET) && !ag_name(t->name))
+    if ((t->name || op == AUK_TABLE || op == AUK_EXPORT || op == AUK_FORGET || op == AUK_RECEIPT) &&
+        !ag_name(t->name))
         return ag_fail(a, "INVALID_NAME", "Use a lowercase identifier of at most 63 bytes");
     if (op == AUK_SQL && t->name && t->request.plan) return ag_fail(a, "INVALID_REQUEST", "Cannot keep a plan");
     a->store = folder(s->directory);
     if (a->store < 0 || same_directory(a->store, a->dir))
         return ag_fail(a, "ACCESS_DENIED", "Grant a separate existing session directory");
-    if (op == AUK_EXPORT) {
+    if (op == AUK_EXPORT || op == AUK_RECEIPT || (op == AUK_VERIFY && s->export_root)) {
         a->exports = s->export_root ? folder(s->export_root) : -1;
         if (a->exports < 0 || same_directory(a->exports, a->dir) || same_directory(a->exports, a->store))
             return ag_fail(a, "ACCESS_DENIED", "Grant a separate existing export directory");
     }
-    if (t->name && op != AUK_EXPORT && flock(a->store, LOCK_EX | LOCK_NB))
+    if ((t->name || op == AUK_ASSERT || op == AUK_VERIFY) && op != AUK_EXPORT &&
+        flock(a->store, LOCK_EX | LOCK_NB))
         return ag_fail(a, "SESSION_BUSY", "Another process is writing to this session");
     return AUK_OK;
 }
@@ -101,6 +105,7 @@ void ag_reader_free(struct ag_reader *r) {
     if (r->fd >= 0) close(r->fd);
     free(r->row);
     free(r->window);
+    free(r->trace);
     free(r);
 }
 void ag_session_close(agent *a) {
@@ -204,7 +209,8 @@ auk_status ag_begin_keep(agent *a, const auk_schema *schema, const ag_rule *rule
     snprintf(path, sizeof(path), "%s" SUFFIX, name);
     TRY(begin(a, path, false));
     writer *w = a->writer;
-    memcpy(w->h.magic, "AUK_RES1", 8);
+    memcpy(w->h.magic, "AUK_RES2", 8);
+    ag_hash_schema(&a->fingerprint, schema);
     strcpy(w->h.name, name);
     w->h.schema = *schema;
     if (rule) w->h.rule = *rule;
@@ -221,6 +227,7 @@ auk_status ag_save_row(agent *a, const cell *row, bool reject) {
                  serial, &r));
     auk_status rc = r->size > a->policy->memory_bytes ? AUK_RESOURCE_LIMIT : reserve(a, r->size);
     if (!rc) rc = r_write(w->out, r);
+    if (!rc) ag_hash_row(&a->fingerprint, reject ? &rejected : &h->schema, row, reject);
     free(r);
     if (!rc) {
         if (reject) h->rejected++;
@@ -234,7 +241,11 @@ auk_status ag_publish(agent *a) {
     writer *w = a->writer;
     if (!w) return AUK_OK;
     if (w->forget) return unlinkat(w->dir, w->dest, 0) ? AUK_IO : AUK_OK;
-    if (!w->exporting) {
+    if (!w->exporting && !w->checks) {
+        TRY(ag_trace_finish(a));
+        uint32_t end[] = {(uint32_t)a->trace.n, auk_crc32((const uint8_t *)a->trace.data, a->trace.n)};
+        TRY(ag_bytes(a, a->trace.data, a->trace.n));
+        TRY(ag_bytes(a, end, sizeof(end)));
         w->h.crc = auk_crc32((const uint8_t *)&w->h, offsetof(header, crc));
         if (fseek(w->out, 0, SEEK_SET) || fwrite(&w->h, 1, sizeof(header), w->out) != sizeof(header))
             return AUK_IO;
@@ -284,10 +295,11 @@ static auk_status open_reader(agent *a, const char *name, bool forget, reader **
     if (r->fd < 0 || fstat(r->fd, &st) || !S_ISREG(st.st_mode)) return AUK_IO;
     header *h = &r->h;
     TRY(auk_read_at(r->fd, 0, h, sizeof(*h)));
-    if (memcmp(h->magic, "AUK_RES1", 8) || h->crc != auk_crc32((const uint8_t *)h, offsetof(header, crc)) ||
-        !memchr(h->name, 0, sizeof(h->name)) || strlen(h->name) != len || memcmp(name, h->name, len) ||
-        !r_schema(&h->schema, true) || h->rows > INT64_MAX / 2 || h->rejected > INT64_MAX / 2 ||
-        (!h->rule.path[0] && h->rejected))
+    bool recorded = !memcmp(h->magic, "AUK_RES2", 8);
+    if ((!recorded && memcmp(h->magic, "AUK_RES1", 8)) ||
+        h->crc != auk_crc32((const uint8_t *)h, offsetof(header, crc)) || !memchr(h->name, 0, sizeof(h->name)) ||
+        strlen(h->name) != len || memcmp(name, h->name, len) || !r_schema(&h->schema, true) ||
+        h->rows > INT64_MAX / 2 || h->rejected > INT64_MAX / 2 || (!h->rule.path[0] && h->rejected))
         return AUK_CORRUPT;
     if (r->rejects && !h->rule.path[0]) return ag_fail(a, "UNKNOWN_RESULT", "Result has no reject table");
     if (!forget && h->rule.path[0] && !fresh(a->dir, &h->rule))
@@ -297,6 +309,25 @@ static auk_status open_reader(agent *a, const char *name, bool forget, reader **
     for (unsigned i = 0; i < r->schema.count; i++) r->types[i] = r->schema.fields[i].type;
     r->position = sizeof(header);
     r->end = (uint64_t)st.st_size;
+    /* A recipe is outside the row stream. Its checksum covers every
+     * dependency even when a later query only consumes the first row. */
+    if (recorded && !forget) {
+        uint32_t footer[2];
+        if (r->end < sizeof(header) + sizeof(footer)) return AUK_CORRUPT;
+        r->end -= sizeof(footer);
+        TRY(auk_read_at(r->fd, r->end, footer, sizeof(footer)));
+        size_t bytes = footer[0];
+        if (!bytes || bytes > AG_TRACE_BYTES || bytes > r->end - sizeof(header)) return AUK_CORRUPT;
+        if (bytes > a->policy->memory_bytes) return AUK_RESOURCE_LIMIT;
+        r->end -= bytes;
+        r->trace = malloc(bytes + 1);
+        if (!r->trace) return AUK_NO_MEMORY;
+        TRY(auk_read_at(r->fd, r->end, r->trace, bytes));
+        r->trace[bytes] = 0;
+        if (r->trace[bytes - 1] != '\n' || !auk_valid_text(r->trace, bytes) ||
+            auk_crc32((const uint8_t *)r->trace, bytes) != footer[1])
+            return AUK_CORRUPT;
+    }
     r->policy = *a->policy;
     r->start = a->start;
     return AUK_OK;
@@ -482,4 +513,86 @@ auk_status ag_forget(agent *a) {
     snprintf(w->dest, sizeof(w->dest), "%s" SUFFIX, name);
     ag_write(&a->out, "{\"version\":1,\"forgotten\":\"%s\"}", name);
     return AUK_OK;
+}
+const char *ag_inherited(const table_info *t) { return t->reader ? t->reader->trace : NULL; }
+
+/* Recheck the complete stored result when issuing a receipt. This also
+ * validates the rejected records of a declaration, even if not selected. */
+auk_status ag_get_recipe(agent *a, const char *name) {
+    reader *r = NULL;
+    auk_status rc = open_reader(a, name, false, &r);
+    if (!rc && (!r->trace || r->rejects))
+        rc = ag_fail(a, "NO_PROVENANCE", "Choose a named result created with receipt support");
+    if (!rc) rc = ag_trace_merge(a, r->trace, strlen(r->trace));
+    if (!rc) {
+        ag_hash_schema(&a->fingerprint, &r->schema);
+        for (uint64_t i = 0; !rc && i < r->h.rows + r->h.rejected; i++) {
+            rc = ag_event(AG_WORK, NULL);
+            if (!rc) rc = ag_read_record(r->fd, &r->position, &r->row, r->policy.memory_bytes, &r->window, r->end);
+            if (!rc && (r->row->serial >> 1) != i) rc = AUK_CORRUPT;
+            if (!rc) {
+                bool bad = r->row->serial & 1;
+                const auk_schema *schema = bad ? &rejected : &r->schema;
+                rc = r_decode(r->row, bad ? reject_types : r->types, (int)schema->count, r->fields);
+                if (!rc) ag_hash_row(&a->fingerprint, schema, r->fields, bad);
+            }
+            free(r->row);
+            r->row = NULL;
+        }
+        if (!rc && r->position != r->end) rc = AUK_CORRUPT;
+        if (!rc) ag_sha_end(&a->fingerprint, a->result_hash);
+    }
+    ag_reader_free(r);
+    return rc;
+}
+
+auk_status ag_store_assertions(agent *a) {
+    char key[65], name[92];
+    ag_sha(a->trace.data, a->trace.n, key);
+    snprintf(name, sizeof(name), "%s.aukcheck", key);
+    struct stat st;
+    if (!fstatat(a->store, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!S_ISREG(st.st_mode)) return AUK_CORRUPT;
+        return AUK_OK;
+    }
+    TRY(begin(a, name, false));
+    a->writer->checks = true;
+    return ag_bytes(a, a->trace.data, a->trace.n);
+}
+
+/* Replay uses a fresh, private directory. Only names created during the
+ * replay are removed. Keep the parent session writer lock until cleanup. */
+auk_status ag_isolated(agent *a, auk_status (*run)(agent *, int, void *), void *arg) {
+    writer usage = {0};
+    TRY(quota(a, &usage));
+    char name[80];
+    int dir = -1;
+    for (unsigned i = 0; i < 100; i++) {
+        snprintf(name, sizeof(name), ".auk-check-%ld-%u", (long)getpid(), i);
+        if (!mkdirat(a->store, name, 0700)) {
+            dir = openat(a->store, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (dir < 0) {
+                unlinkat(a->store, name, AT_REMOVEDIR);
+                return AUK_IO;
+            }
+            break;
+        }
+        if (errno != EEXIST) return AUK_IO;
+    }
+    if (dir < 0) return AUK_IO;
+    const auk_agent_session *old = a->session;
+    auk_agent_session s = *old;
+    s.max_bytes = usage.limit;
+    a->session = &s;
+    auk_status rc = run(a, dir, arg);
+    a->session = old;
+    DIR *d = fdopendir(dir);
+    if (d) {
+        struct dirent *f;
+        while ((f = readdir(d)))
+            if (ends(f->d_name, SUFFIX) && unlinkat(dir, f->d_name, 0) && !rc) rc = AUK_IO;
+        closedir(d);
+    } else close(dir);
+    if (unlinkat(a->store, name, AT_REMOVEDIR) && !rc) rc = AUK_IO;
+    return rc;
 }

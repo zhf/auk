@@ -135,9 +135,11 @@ static auk_status execute(agent *a, auk_program *p) {
     auk_run_options opts = {.max_bytes = a->policy->memory_bytes,
                             .no_prune = a->request->no_prune,
                             .spill = a->policy->scratch_bytes > 0};
+    if (a->assertion && p->explain) return ag_fail(a, "ASSERT_SHAPE", "An assertion must return a single boolean");
+    if (a->task->name || (a->assertion && a->store >= 0)) TRY(ag_trace_start(a, p));
     auk_output *out = NULL;
     auk_status rc = auk_run(a->cat, p, NULL, 0, &opts, &out, &a->error);
-    if (!rc) rc = ag_result(a, p, out);
+    if (!rc) rc = a->assertion ? ag_check_assertion(a, out) : ag_result(a, p, out);
     auk_output_destroy(out);
     return rc;
 }

@@ -160,7 +160,8 @@ typedef enum {
     OP_LAST,
     OP_STDDEV_SAMP,
     OP_STDDEV_POP,
-    OP_PARENT_AGG
+    OP_PARENT_AGG,
+    OP_ROUND
 } opcode;
 
 static inline bool r_compare_int(unsigned op, __int128 x, __int128 y) {
@@ -223,6 +224,8 @@ struct auk_program {
     uint16_t tuples[R_NODES + 1];
     /* Begin at the padded end of the v3 image. */
     _Alignas(8) join_clause joins[R_STAGES];
+    /* Version 5 adds only the declared names of positional parameters. */
+    _Alignas(8) char param_names[R_PARAMS][AUK_NAME];
 };
 enum { R_DUCK = 1, R_NULL_DIV = 2, R_WIDE_DECIMAL = 4, R_SCALAR_FIRST = 8, R_DUCK_TYPES = 16, R_SCRATCH = 96 };
 static inline bool r_agg_op(int op) {
@@ -284,6 +287,8 @@ auk_status r_values_type(const auk_program *, const stage *, unsigned, dtype *, 
 auk_status r_union_schema(const auk_program *, const stage *, auk_schema *);
 auk_status r_infer(const auk_program *, const stage *, ins *);
 auk_status r_verify(const auk_catalog *, const auk_program *);
+auk_status r_load_plan(const auk_catalog *, const char *, auk_program **, const char **);
+bool r_param_name(const char *);
 auk_status r_convert(cell, dtype, dtype, cell *, char *);
 auk_status r_eval_op(const auk_program *, const ins *, cell, cell, cell *, char *);
 bool r_aggregate(const auk_program *, const stage *);

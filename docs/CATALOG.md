@@ -260,7 +260,7 @@ dir=$(mktemp -d)
 
 The runtime accepts a saved program and table bindings. It contains no SQL parser. The full CLI supports the same `run` command. Use `--param TYPE` once per placeholder during compilation. Both `pack` and `compile` refuse to overwrite a destination. Their writers sync a completed temporary file and atomically link it into place. These artifacts are rebuildable. Retain source data and SQL. Use [native commits](STORAGE.md) for durable batch append and recovery.
 
-`AUK_PK01` stores a checksummed schema and row count, followed by length-bounded records with per-record CRCs, sequential ordinals, fixed slots, NULL flags and inline text. New `AUK_PLAN` files use version 4 and store typed instructions, schema requirements, execution flags, stage dependencies, grouping expressions, window specifications and join conditions. The loader accepts versions 1 through 3 with their original settings. Use a matching runtime for version 4 plans. Preview.20 adds join kinds and a parent aggregate instruction that older runtimes reject. Recompile older SQL containing FULL, SEMI or ANTI joins or aggregates over enclosing fields. An older compiler could interpret a join keyword as an alias or assign an aggregate to the wrong SELECT. Recompile plans for Parquet INT32 fields previously exposed as BIGINT. A saved plan contains no file paths, machine pointers or SQL source. It encodes runs of zero bytes and literal bytes, and checks the decoded length, layout, version and CRC. Loading validates references, expression arity, types, depth, grouping and schema compatibility. Additional rows can reuse a plan. Renaming, reordering or retyping a referenced table's fields requires recompilation. Treat both formats as experimental little-endian 64-bit layouts. Checksums detect accidental damage and do not authenticate data.
+`AUK_PK01` stores a checksummed schema and row count, followed by length-bounded records with per-record CRCs, sequential ordinals, fixed slots, NULL flags and inline text. Positional `AUK_PLAN` files use version 4. Named plans use version 5 and include the declared parameter names. Both formats store typed instructions, schema requirements, execution flags, stage dependencies, grouping expressions, window specifications and join conditions. The loader accepts versions 1 through 3 with their original settings. Use a matching runtime for versions 4 and 5. Preview.20 adds join kinds and a parent aggregate instruction that older runtimes reject. Recompile older SQL containing FULL, SEMI or ANTI joins or aggregates over enclosing fields. An older compiler could interpret a join keyword as an alias or assign an aggregate to the wrong SELECT. Recompile plans for Parquet INT32 fields previously exposed as BIGINT. A saved plan contains no file paths, machine pointers or SQL source. It encodes runs of zero bytes and literal bytes, and checks the decoded length, layout, version and CRC. Loading validates references, expression arity, types, depth, grouping and schema compatibility. Additional rows can reuse a plan. Renaming, reordering or retyping a referenced table's fields requires recompilation. Treat both formats as experimental little-endian 64-bit layouts. Checksums detect accidental damage and do not authenticate data.
 
 ## Memory and concurrency
 
@@ -308,3 +308,29 @@ Pass a packed sales table to this example. `auk_output_schema` describes project
 Supported Arrow fields are int32, int64, float32, float64, Boolean, UTF-8 with 32-bit offsets, date32, microsecond timestamp with UTC or absent zone and decimal128 through precision 18. TIMESTAMPTZ exports as microseconds with UTC. Existing Arrow timestamp imports map to TIMESTAMP. HUGEINT maps to Arrow decimal128(38,0) in both directions. A signed 128-bit value with 39 digits fails Arrow export explicitly. No dictionary arrays or nullable parent structs. Typed Parquet preserves flat signed INT32 and INT64 widths and accepts DOUBLE, BOOLEAN, annotated UTF-8, DATE, microsecond TIMESTAMP and supported decimals in integer or up to eight fixed bytes. Timezone-free timestamps are interpreted as UTC. Parquet reads all fields, allows uncompressed or Snappy pages and reuses the existing PLAIN, dictionary and validity decoders. Row groups are limited to 16,777,216 rows and 33,554,432 total cells. Large groups and text pools can dominate RSS.
 
 Use `make catalog-contract`, `make headers` and `make interchange` for the [CLI](../tests/catalog_test.py), C++ headers and [independent reference cases](../tests/interchange.py). The latter uses optional development dependencies. See the [C tests](../tests/catalog_test.c) for Arrow lifetimes, concurrent readers and budget exhaustion.
+
+## Checked examples and watches
+
+The [sales watch](../examples/watch.sql) lists stores with more than a specified number of orders since a cutoff date. The example below checks its [expected CSV](../examples/watch.csv) before publishing the plan.
+
+```sh
+dir=$(mktemp -d)
+./build/auk compile --table sales=examples/sales.csv \
+  --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' \
+  --sql "$(cat examples/watch.sql)" \
+  --param since:date --param threshold:bigint --output "$dir/watch.plan" \
+  --example since=2026-01-01 --example threshold=1 --header --expect examples/watch.csv
+
+./build/auk-runtime run --table sales=examples/sales.csv \
+  --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' \
+  --plan "$dir/watch.plan" --bind threshold=1 --bind since=2026-01-01 \
+  --header --exit-code-if-rows
+```
+
+This example returns two rows and exits with **3**. Set the threshold to 2 to get an empty result with exit **0**. The header alone never triggers an alert. An execution, input, plan, binding or comparison error exits with **1**. Check all three codes explicitly in a scheduler, especially when a shell normally aborts on a nonzero exit. Without the flag, successful runs return 0 as usual. The host owns scheduling. A run observes its supplied input files and does not pin a snapshot for a later investigation.
+
+Use one `--param NAME:TYPE` per positional question mark in SQL order. Names are case-insensitive ASCII identifiers up to 63 bytes and must be unique. Bind names in any order with `--bind NAME=VALUE`. Do not mix named and positional parameters in a plan. The original positional `--param TYPE` and `--bind TYPE:VALUE` still work. Use `--example VALUE` for each positional example.
+
+When compiling with `--expect FILE`, supply one example for every parameter. Auk compares the complete emitted CSV in order, byte for byte, including quoting, final newline and any requested header. A failed check leaves the destination untouched. Successful checks emit a summary to stderr. Recheck the plan later with the same `run` command, replacing `--exit-code-if-rows` with `--expect examples/watch.csv`. Checked runs suppress the CSV on stdout. Keep the SQL, example arguments and expected file with the application. The saved program stores parameter names and types without embedding the SQL, example values or expected rows.
+
+A schema mismatch at load time reports `PLAN_INCOMPATIBLE` with the missing table or the first affected column when available. Recompile using the new schema after reviewing the change.

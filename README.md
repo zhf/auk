@@ -55,6 +55,8 @@ AUK_AGENT_ROOT=examples ./build/auk sql \
 
 With an explicit private session directory, `auk sql --keep-as NAME` retains the full typed result for later calls. [Session examples](docs/AGENT.md#keep-and-reuse-results) cover querying those results, exporting CSV and Parquet, and declaring parsing rules with a reject table. The Python and Node.js packages also expose the bounded interface and Arrow batches through `Agent`.
 
+Use [assertions and receipts](docs/AGENT.md#assert-and-replay-an-analysis) to check intermediate results and reproduce an answer from the original files. For recurring checks, [compile a watch](docs/CATALOG.md#checked-examples-and-watches) with a typed example and let a scheduler run it without a SQL compiler.
+
 Use `auk policy` to see the current limits. A host exposing this interface should control the environment and the command it runs. The ordinary `auk query` command retains its CSV contract.
 
 ## Write tables from Python and Node.js

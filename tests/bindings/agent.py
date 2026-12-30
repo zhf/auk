@@ -20,7 +20,11 @@ with tempfile.TemporaryDirectory() as tmp:
                       thousands=",", null_token="N/A")
     assert result["accepted"] == 2 and result["rejected"] == 1
     assert db.sql("SELECT * FROM sales", keep_as="purchases")["truncated"]
+    assert db.assert_sql("SELECT COUNT(*)=2 FROM purchases")["passed"]
+    assert db.assert_sql("SELECT false")["errors"][0]["code"] == "ASSERT_FALSE"
+    assert db.receipt("purchases", "sale.receipt")["assertions"] == 1
     subprocess.run(["node", "agent.js", data, store, exports], check=True)
+    assert db.verify("numbers.receipt")["verified"]
     assert db.sql("SELECT COUNT(*) FROM numbers")["rows"] == [["512"]]
     assert db.export("numbers", "numbers.csv")["row_count"] == 512
     assert (exports / "numbers.csv").read_text().splitlines()[-1] == "511"

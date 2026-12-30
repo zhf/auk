@@ -32,6 +32,9 @@ AUK_AGENT_ROOT=examples ./build/auk sql \
 | `table NAME --type COLUMN=TYPE` | Save a typed CSV snapshot with explicit parsing rules and a separate reject table. |
 | `export NAME --to FILE` | Write the complete stored result to a new CSV or Parquet file in the export directory. |
 | `forget NAME` | Remove a session result or a declaration and its rejects. Input and exported files stay intact. |
+| `assert SQL [SQL ...]` | Check one to 32 queries. Each must produce one Boolean TRUE. |
+| `receipt NAME --to FILE.receipt` | Export the named result’s computation and applicable checks. |
+| `verify FILE.receipt` | Replay into isolated temporary storage and compare all typed results. |
 | `policy` | Show the current host limits and root. |
 | `help --agent` | Print a compact description for the tool caller. |
 
@@ -44,6 +47,7 @@ CSV inference scans all rows. It recognizes signed BIGINT, fixed decimals with u
 Use the [DuckDB SQL subset](COMPATIBILITY.md) with wide decimal results. The following additions are specific to the agent interface.
 
 - `DESCRIBE sales` returns column names and types. Query `information_schema.tables` for table_schema, table_name and table_type. Query `information_schema.columns` for table_schema, table_name, column_name, data_type and ordinal_position. These relations describe registered input files in schema `main`.
+- `ROUND(number, precision)` accepts a constant precision from 0 to 38. Omitting the precision rounds to whole units. Decimal ties round away from zero.
 - `GROUP BY ALL` groups selected field expressions outside aggregates. For dates and timestamps, `strftime` accepts the literal patterns `%Y-%m-%d`, `%Y-%m`, `%Y`, `%m` and `%d`.
 - Unrestricted Cartesian products are declined before execution. Use an explicit join predicate. Querying an arbitrary path as a table is unsupported.
 
@@ -84,6 +88,37 @@ For a CSV named `returns_2024.csv`, declare only the fields whose parsing requir
 The declaration saves the rules, typed records and rejected records together. The typed table takes precedence over that CSV in this session. Source replacement, removal or a change in size or modification time causes `SOURCE_CHANGED`. Review the source, forget the declaration and apply the rules again. No edits reach the CSV. A declaration name needs room for the eight-byte suffix `_rejects`.
 
 Auk recognizes DD/MM/YYYY and YYYY-MM-DD date rules, separately or together. Thousands separators can be commas or spaces and must separate groups of three digits. The optional NULL token matches an entire field. An invalid conversion rejects one record. The reject table reports its one-based CSV record number including the header, first failed field, raw value, reason and the original fields as a JSON array in `raw_record`. Malformed CSV structure and oversized records fail the operation. All typed and rejected records count toward the session byte quota.
+
+## Assert and replay an analysis
+
+A receipt records how to rebuild one result from its original inputs. Try the included sales file with a private session and export directory.
+
+```sh
+export AUK_AGENT_ROOT="$PWD/examples"
+export AUK_AGENT_SESSION="$(mktemp -d)"
+export AUK_AGENT_EXPORT_ROOT="$(mktemp -d)"
+./build/auk sql --keep-as totals \
+  "SELECT store, SUM(price * units) AS revenue FROM sales GROUP BY store ORDER BY store"
+./build/auk assert "SELECT COUNT(*) = COUNT(DISTINCT store) FROM totals" \
+  "SELECT COUNT(*) = 3 FROM totals"
+./build/auk sql --keep-as answer "SELECT SUM(revenue) AS total FROM totals"
+./build/auk receipt answer --to revenue.receipt
+AUK_AGENT_SESSION="$(mktemp -d)" ./build/auk verify revenue.receipt
+```
+
+The answer is 113.48. Verification rebuilds both tables and checks both assertions. It reads the receipt from the export directory, or from the input root when there is no export grant. Give the reviewer the receipt and original input files under their original basenames. Verification uses a private temporary subdirectory of the granted session and removes its files on return. It shares the host deadline, work allowance and remaining session quota across all steps. An abrupt process termination can leave temporary files for host cleanup. The original session results are unnecessary.
+
+An assertion must return one row with one Boolean column. `ASSERT_FALSE`, `ASSERT_NULL` and `ASSERT_SHAPE` identify failed checks. The one-based `step` indicates which assertion failed. Successful checks against inputs or stored results are recorded together in a checksummed session file only when the whole call passes. Without a session, checks still run but leave no record. A receipt includes a batch only when all its dependencies occur in that result’s history. Check records remain in the private task directory until host cleanup. Clauses outside the recorded dependency set are excluded. Use one assertion call per independent group of checks.
+
+Each newly kept result includes its transitive computation. Forgetting an intermediate result does not break a later one. Earlier session files are readable but lack the history required for receipts. Recreate them to include them in an analysis. Recording a result reads each referenced raw file for its SHA-256 and processes every output row, including rows beyond the preview. Ordinary unretained SQL avoids that work. Use explicit ordering and unique tie breakers when later work depends on order.
+
+### Receipt format and limits
+
+The version 1 file is UTF-8 JSON Lines, one compact array of strings per line. The first line contains the format identifier, Auk version, target name and SHA-256 of the remaining bytes. Subsequent records describe the raw files, CSV declarations, SQL queries and assertions. SQL records include the result name, typed result SHA-256, no-pruning flag, exact query and any declared schema overrides. Replay uses the same DuckDB profile with wide decimal outputs. The host provides its own resource limits. Receipt bodies are limited to 128 records and 2 MiB, subject to lower memory and storage limits.
+
+A result fingerprint covers the ordered column names and types followed by every row in order. It includes NULL bits and lengths for variable-width values. CSV declarations also include rejected records. `INPUT_CHANGED` identifies changed file contents. `RESULT_CHANGED` identifies different values, types, column names or order. Other failures include `VERSION_MISMATCH`, `RECEIPT_CHANGED`, `REPLAY_MISMATCH`, `RECEIPT_CONFLICT` and `NO_PROVENANCE`. Changed input filenames and access failures can also fail registration.
+
+Receipts include SQL literals, source basenames, parsing rules and hashes. Review them before sharing. The fingerprints detect differences, but anyone able to edit a receipt can also recompute its hashes. Verify the origin of a receipt separately and restrict its input grants. Only read-only SQL, typed CSV declarations and assertions can be replayed. A receipt never confers permission to write an export or change a host limit.
 
 ## Response
 
@@ -136,6 +171,8 @@ Memory accounting excludes fixed buffers, some decoder allocations, the catalog,
 Build the optional host library with `make agent-lib`. See [auk_agent.h](../include/auk_agent.h). Initialize a `auk_agent_policy` from `auk_agent_defaults()` and supply the root and an optional cancellation callback. Zero-initialize a `auk_agent_request` and set `op`, `sql` or `file`. Use `auk_agent_run(&policy, &request, &json)`. Inputs are borrowed for this synchronous call. Free the returned JSON with `free`, including error responses. A callback must not reenter Auk.
 
 For session operations, initialize an `auk_agent_session` with `auk_agent_session_defaults()`, set the two directory grants as needed, and pass an `auk_agent_task` to `auk_agent_run_ex`. Its nested `request` has the same fields as a stateless call. Set `task.name` for retention, declarations, export or removal. The host can stream a named result directly with `auk_agent_stream(&policy, &session, name, batch_rows, &stream)` using the [Arrow C Stream interface](../include/auk_arrow.h). Use 1 through 65,536 rows per batch. The stream owns its reader. Release each batch and the stream independently, and keep the cancellation context alive until release. Arrow buffers allocated for the consumer sit outside the operator workspace budget.
+
+For a batch of checks, set the request operation to `AUK_ASSERT` and supply `assertions` with `assertion_count`. Use `AUK_RECEIPT` with `name` and `destination`, or `AUK_VERIFY` with `destination` set to the receipt basename. The caller frees the JSON response for every operation.
 
 The [Python](../bindings/python/README.md) and [Node.js](../bindings/node/README.md) packages expose the same bounded response through `Agent`. Use the separate Arrow accessors to transfer complete results without serializing them to model context. SQL errors are returned as data. An unavailable Arrow stream raises a host error.
 

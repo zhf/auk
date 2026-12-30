@@ -23,7 +23,7 @@ CATALOG := src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c \
            $(addprefix src/exec/,sort.c group.c aggregate.c reduce.c window.c run.c query.c parallel.c) src/catalog/arrow.c
 RUNTIME := $(RANGE) $(INPUT) $(STORAGE) $(TEMP) $(PARQUET) $(CATALOG)
 COMPILER := src/catalog/compile.c src/catalog/expressions.c src/catalog/joins.c
-AGENT := $(addprefix src/agent/,request.c inputs.c output.c query.c session.c rules.c export.c)
+AGENT := $(addprefix src/agent/,request.c inputs.c output.c query.c session.c rules.c export.c receipt.c digest.c)
 APP := src/cli/main.c src/cli/commands.c src/cli/catalog_cli.c src/cli/agent.c $(AGENT)
 CLI_SRC := $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
 AGENT_SRC := $(RUNTIME) $(COMPILER) $(AGENT)
@@ -157,17 +157,24 @@ agent-sanitize: | $(OUT)
 	@cd $(OUT)/agent-sanitize && ./agent-policy
 	@$(PYTHON) -B tests/agent/contract.py $(OUT)/agent-sanitize/auk
 	@$(PYTHON) -B tests/agent/session.py $(OUT)/agent-sanitize/auk
+	@$(PYTHON) -B tests/agent/receipts.py $(OUT)/agent-sanitize/auk
+	@"$(HOST_CC)" $(FLAGS) -pthread -DAUK_RUNTIME -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -o $(OUT)/agent-sanitize/auk-runtime $(RUNTIME) src/cli/catalog_cli.c -lm
+	@$(PYTHON) -B tests/agent/plans.py $(OUT)/agent-sanitize/auk $(OUT)/agent-sanitize/auk-runtime
 bench-session: $(OUT)/auk
 	@$(PYTHON) -B bench/session.py $<
 bench-agent: $(OUT)/auk
 	@$(PYTHON) -B bench/agent.py $<
-agent-test: $(OUT)/auk $(OUT)/agent-policy
+agent-test: $(OUT)/auk $(OUT)/agent-policy $(OUT)/auk-runtime
 	@cd $(OUT) && ./agent-policy
 	@$(PYTHON) -B tests/agent/contract.py $(OUT)/auk
 	@$(PYTHON) -B tests/agent/session.py $(OUT)/auk
-agent-reference: $(OUT)/auk
+	@$(PYTHON) -B tests/agent/receipts.py $(OUT)/auk
+	@$(PYTHON) -B tests/agent/plans.py $(OUT)/auk $(OUT)/auk-runtime
+agent-reference: $(OUT)/auk agent-lib
+	@$(BENCH_PYTHON) -B tests/agent/digest.py $(OUT)/libauk_agent.so
 	@$(BENCH_PYTHON) -B tests/agent/contract.py $(OUT)/auk --reference
 	@$(BENCH_PYTHON) -B tests/agent/session.py $(OUT)/auk --reference
+	@$(BENCH_PYTHON) -B tests/agent/receipts.py $(OUT)/auk --reference
 agent-lib: | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -pthread -DAUK_AGENT -fPIC -shared -o $(OUT)/libauk_agent.so $(AGENT_SRC) -lm
 

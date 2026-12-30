@@ -132,9 +132,9 @@ auk_status sql_literal(parser *p, dtype type, uint16_t *out) {
     } else rc = auk_datum_parse(type, dst, &v);
     if (rc)
         return fail(p, AUK_CONVERSION,
-                    r_timestamp(type)      ? "invalid timestamp field format"
+                    r_timestamp(type)     ? "invalid timestamp field format"
                     : type.id == AUK_DATE ? "invalid date field format"
-                                           : "numeric literal outside supported range");
+                                          : "numeric literal outside supported range");
     if (duck(p) && type.id == AUK_BIGINT && v.as.i <= INT32_MAX) type = KIND(AUK_INTEGER);
     ins n = {.op = OP_LIT, .type = type};
     if (r_span(type)) {
@@ -479,6 +479,14 @@ auk_status sql_primary(parser *p, int depth, uint16_t *out) {
         if (duck(p) && (word(t, "typeof") || word(t, "alias")))
             return describe_expr(p, word(t, "alias"), depth, out);
 #ifdef AUK_AGENT
+        if (ag_active() && word(t, "round")) {
+            p->at += 2;
+            TRY(sql_expr(p, 1, depth + 1, &x));
+            uint32_t digits = 0;
+            if (pop(p, ',')) TRY(distance(p, &digits));
+            NEED(pop(p, ')'), "expected ) after round");
+            return sql_node(p, (ins){.op = OP_ROUND, .a = x, .val = digits}, out);
+        }
         /* ISO dates have fixed positions. Lower supported formats into
          * existing typed operations, keeping the plan format unchanged. */
         if (ag_active() && word(t, "strftime")) {

@@ -50,3 +50,13 @@ async function totals() {
 Each column carries an Arrow C format string and owned binary buffers. The first buffer is a validity bitmap. The next holds values, or 32-bit offsets for UTF-8 strings followed by a third buffer for text. The binding copies the column buffers so that batches remain valid after closing the reader. It uses no row-by-row JSON conversion. Breaking out of the loop closes the stream.
 
 Use `db.table('sales', {types: {price: 'decimal(12,2)'}, nullToken: 'N/A'})` to declare a CSV, `db.inspect()` for profiles and `db.forget('totals')` to remove a session result. SQL errors remain data. Opening an invalid stream rejects with an error.
+
+## Check and reproduce a result
+
+With the same agent and its retained table, run these calls before forgetting the result. Check each response for errors before continuing. Verification uses a private scratch directory and the original inputs. Receipts contain SQL literals, so review them before sharing.
+
+```js
+await db.assert('SELECT COUNT(*) > 0 FROM totals');
+await db.receipt('totals', 'sales.receipt');
+console.log(await db.verify('sales.receipt'));
+```

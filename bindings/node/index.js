@@ -214,12 +214,13 @@ class Agent {
       cell_bytes: cellBytes, preview_rows: previewRows, work_units: workUnits, time_ms: timeMs,
       scratch_bytes: scratchBytes, session_bytes: sessionBytes, export_bytes: exportBytes};
   }
-  async #request(op, text = '', {types, schemas, ...options} = {}) {
+  async #request(op, text = '', {types, schemas, assertions = [], ...options} = {}) {
     const args = Object.entries({...this.#policy, ...options}).filter(([,v]) => v != null)
       .map(([k,v]) => [k, 's', String(v)]);
     for (const [key, values] of [['type', types], ['schema', schemas]]) {
       for (const [k,v] of Object.entries(values || {})) args.push([key, 's', k + '=' + v]);
     }
+    for (const sql of assertions) args.push(['assertion', 's', sql]);
     const response = await call('agent.' + op, null, text, args);
     return op === 'stream' ? response : JSON.parse(response);
   }
@@ -232,6 +233,9 @@ class Agent {
     return this.#request('table', name, {types, thousands, null_token: nullToken});
   }
   export(name, destination) { return this.#request('export', name, {destination}); }
+  assert(...assertions) { return this.#request('assert', '', {assertions}); }
+  receipt(name, destination) { return this.#request('receipt', name, {destination}); }
+  verify(file) { return this.#request('verify', file); }
   forget(name) { return this.#request('forget', name); }
   async *batches(name, {batchRows = 2048} = {}) {
     const stream = await this.#request('stream', name, {batch: batchRows});

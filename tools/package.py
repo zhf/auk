@@ -65,6 +65,13 @@ def smoke(root):
                    "--bind","date:2026-01-01","--bind","2",*extra,cwd=root)
         if actual!=ranked:
             raise AssertionError(actual)
+    for threshold, code in [(1, 3), (2, 0)]:
+        result = subprocess.run([runner, "run", *flags, "--plan", "examples/watch.plan", "--header",
+                                 "--bind", f"threshold={threshold}", "--bind", "since=2026-01-01",
+                                 "--exit-code-if-rows"], cwd=root, capture_output=True, timeout=60)
+        wanted = (root/"examples/watch.csv").read_bytes() if code else b"store,n\n"
+        if result.returncode != code or result.stdout != wanted or result.stderr:
+            raise AssertionError(result)
     if (root/"bin"/"auk").exists():
         actual=run(root/"bin"/"auk","query",*flags,"--sql",(root/"examples"/"revenue.sql").read_text(),
                    "--bind","date:2026-01-01",cwd=root)
@@ -86,6 +93,11 @@ def main(dest):
             path=runtime/"examples"/(table+".aukpack")
             run(exe,"pack","--table",f"{table}=examples/{table}.csv","--schema",table+"="+types,"--output",path)
             flags+=["--table",table+"="+str(path)]
+        shutil.copy2("examples/watch.csv",runtime/"examples/watch.csv")
+        run(exe,"compile",*flags,"--sql",Path("examples/watch.sql").read_text(),
+            "--param","since:date","--param","threshold:bigint","--header",
+            "--example","since=2026-01-01","--example","threshold=1","--expect","examples/watch.csv",
+            "--output",runtime/"examples/watch.plan")
         plan=runtime/"examples/revenue.plan"
         run(exe,"compile",*flags,"--sql",Path("examples/revenue.sql").read_text(),"--param","date","--output",plan)
         run(exe,"compile",*flags,"--dialect","duckdb","--sql",Path("examples/ranked_sales.sql").read_text(),
@@ -98,6 +110,9 @@ def main(dest):
             "  --bind date:2026-01-01 --header\n"+'`'*3+"\n\n"
             "To rank cities by revenue, switch the plan to examples/ranked_sales.plan and "
             "append --bind 2 to retain the two highest ranks.\n\n"
+            "For an alert, use examples/watch.plan with the sales table, --bind since=2026-01-01, "
+            "--bind threshold=1 and --exit-code-if-rows. Exit 3 means there are results, 0 means no rows "
+            "and 1 means an error. See examples/watch.csv for the output with --header.\n\n"
             "Use the matching Auk compiler to prepare other plans. Keep original source files and SQL. "
             "The preview formats can change between releases.\n")
         archive(runtime,dest,smoke)

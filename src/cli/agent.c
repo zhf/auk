@@ -35,7 +35,10 @@ int agent_cli(int argc, char **argv) {
     const char *schemas[16], *types[32];
     auk_agent_task task = {.types = types};
     auk_agent_request r = {.schemas = schemas,
-                           .op = !strcmp(argv[1], "table")     ? AUK_TABLE
+                           .op = !strcmp(argv[1], "assert")    ? AUK_ASSERT
+                                 : !strcmp(argv[1], "receipt") ? AUK_RECEIPT
+                                 : !strcmp(argv[1], "verify")  ? AUK_VERIFY
+                                 : !strcmp(argv[1], "table")   ? AUK_TABLE
                                  : !strcmp(argv[1], "forget")  ? AUK_FORGET
                                  : !strcmp(argv[1], "export")  ? AUK_EXPORT
                                  : !strcmp(argv[1], "inspect") ? AUK_INSPECT
@@ -45,8 +48,10 @@ int agent_cli(int argc, char **argv) {
     for (int i = r.op == AUK_AGENT_HELP ? 3 : 2; i < argc; i++) {
         const char *arg = argv[i];
         if (r.op == AUK_SQL && !strcmp(arg, "--keep-as") && !task.name && i + 1 < argc) task.name = argv[++i];
-        else if ((r.op == AUK_EXPORT || r.op == AUK_TABLE || r.op == AUK_FORGET) && i == 2) task.name = arg;
-        else if (r.op == AUK_EXPORT && !strcmp(arg, "--to") && i + 1 < argc && !task.destination)
+        else if ((r.op == AUK_EXPORT || r.op == AUK_RECEIPT || r.op == AUK_TABLE || r.op == AUK_FORGET) && i == 2)
+            task.name = arg;
+        else if ((r.op == AUK_EXPORT || r.op == AUK_RECEIPT) && !strcmp(arg, "--to") && i + 1 < argc &&
+                 !task.destination)
             task.destination = argv[++i];
         else if (r.op == AUK_TABLE && !strcmp(arg, "--type") && i + 1 < argc && task.type_count < 32)
             types[task.type_count++] = argv[++i];
@@ -57,10 +62,13 @@ int agent_cli(int argc, char **argv) {
         else if (r.op == AUK_INSPECT && !strcmp(arg, "--offset") && i + 1 < argc &&
                  (!strcmp(argv[i + 1], "0") || cli_bytes(argv[i + 1], &r.offset)))
             i++;
-        else if ((r.op == AUK_SQL || r.op == AUK_INSPECT) && !strcmp(arg, "--schema") && i + 1 < argc &&
-                 r.schema_count < 16)
+        else if ((r.op == AUK_SQL || r.op == AUK_ASSERT || r.op == AUK_INSPECT) && !strcmp(arg, "--schema") &&
+                 i + 1 < argc && r.schema_count < 16)
             schemas[r.schema_count++] = argv[++i];
-        else if (r.op == AUK_SQL && !strcmp(arg, "--no-prune")) r.no_prune = true;
+        else if (r.op == AUK_VERIFY && !task.destination) task.destination = arg;
+        else if (r.op == AUK_ASSERT && strcmp(arg, "--no-prune") && task.assertion_count < 32)
+            types[task.assertion_count++] = arg;
+        else if ((r.op == AUK_SQL || r.op == AUK_ASSERT) && !strcmp(arg, "--no-prune")) r.no_prune = true;
         else if (r.op == AUK_SQL && !strcmp(arg, "--plan")) r.plan = true;
         else if (r.op == AUK_SQL && !r.sql) r.sql = arg;
         else if (r.op == AUK_INSPECT && !r.file) r.file = arg;

@@ -155,7 +155,8 @@ static void agent_call(auk_bridge_request *r, auk_bridge_handle *out) {
         else if (!strcmp(k, "destination")) task.destination = v;
         else if (!strcmp(k, "thousands")) task.thousands = v;
         else if (!strcmp(k, "null_token")) task.null_token = v;
-        else if (!strcmp(k, "type") && task.type_count < AUK_FIELDS) types[task.type_count++] = v;
+        else if ((!strcmp(k, "type") || !strcmp(k, "assertion")) && task.type_count < AUK_FIELDS)
+            types[task.type_count++] = v;
         else if (!strcmp(k, "schema") && task.request.schema_count < R_TABLES)
             schemas[task.request.schema_count++] = v;
         else {
@@ -190,7 +191,14 @@ static void agent_call(auk_bridge_request *r, auk_bridge_handle *out) {
         task.request.op = AUK_INSPECT;
         task.request.file = *r->text ? r->text : NULL;
     } else if (!strcmp(op, "policy")) task.request.op = AUK_POLICY;
-    else if (!strcmp(op, "table")) {
+    else if (!strcmp(op, "assert")) task.request.op = AUK_ASSERT;
+    else if (!strcmp(op, "receipt")) {
+        task.request.op = AUK_RECEIPT;
+        task.name = r->text;
+    } else if (!strcmp(op, "verify")) {
+        task.request.op = AUK_VERIFY;
+        task.destination = r->text;
+    } else if (!strcmp(op, "table")) {
         task.request.op = AUK_TABLE;
         task.name = r->text;
     } else if (!strcmp(op, "export")) {

@@ -145,7 +145,8 @@ static auk_status dispatch(agent *a) {
             j,
             "{\"version\":1,\"commands\":[\"inspect [file] [--offset N]\",\"sql [--plan | --keep-as NAME] "
             "SQL\",\"policy\","
-            "\"table NAME --type column=type\",\"export NAME --to FILE\",\"forget NAME\"],"
+            "\"table NAME --type column=type\",\"export NAME --to FILE\",\"forget NAME\","
+            "\"assert SQL [SQL ...]\",\"receipt NAME --to FILE.receipt\",\"verify FILE.receipt\"],"
             "\"inputs\":\"CSV and flat Parquet in the host root. Use --schema table=type,type to override CSV "
             "types.\","
             "\"sql\":\"One read-only DuckDB-subset query. DESCRIBE table or query information_schema.columns and "
@@ -153,16 +154,20 @@ static auk_status dispatch(agent *a) {
             "\"output\":\"Rows are data. Values are strings or null. A shortened cell carries text and "
             "omitted_bytes. "
             "Check truncated, row_count, warnings and errors. Use next_offset for remaining profile columns.\","
-            "\"limits\":\"Run auk policy for host limits. A cutoff fails the query. Only explicit kept results "
-            "and CSV declarations persist in a granted session.\"}");
+            "\"limits\":\"Run auk policy for host limits. A cutoff fails the query. Kept results, declarations and "
+            "successful checks can persist in a granted session.\"}");
         return AUK_OK;
     }
     if (a->request->op != AUK_INSPECT && a->request->op != AUK_SQL && a->request->op != AUK_EXPORT &&
-        a->request->op != AUK_TABLE && a->request->op != AUK_FORGET)
+        a->request->op != AUK_TABLE && a->request->op != AUK_FORGET && a->request->op != AUK_RECEIPT &&
+        a->request->op != AUK_VERIFY && a->request->op != AUK_ASSERT)
         return ag_fail(a, "INVALID_REQUEST", "Unknown command or option");
     a->dir = open(p->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (a->dir < 0) return ag_fail(a, "ACCESS_DENIED", "Cannot open the granted root");
     TRY(ag_session_open(a));
+    if (a->request->op == AUK_ASSERT) return ag_assertions(a);
+    if (a->request->op == AUK_RECEIPT) return ag_receipt(a);
+    if (a->request->op == AUK_VERIFY) return ag_verify(a);
     TRY(auk_catalog_create(&a->cat));
     if (a->request->op == AUK_TABLE) return ag_table(a);
     if (a->request->op == AUK_EXPORT) return ag_export(a);
@@ -216,6 +221,7 @@ auk_status auk_agent_run_ex(const auk_agent_policy *p, const auk_agent_session *
     if (!rc && a->out.full) rc = ag_fail(a, "OUTPUT_LIMIT", "Response metadata exceeds the output limit");
     if (!rc) rc = ag_publish(a);
     if (rc) ag_error(a, rc);
+    free(a->trace.data);
     ag_session_close(a);
     *output = a->out.data;
     (*output)[a->out.n] = 0;
@@ -223,5 +229,52 @@ auk_status auk_agent_run_ex(const auk_agent_policy *p, const auk_agent_session *
     if (a->dir >= 0) close(a->dir);
     current_call = NULL;
     free(a);
+    return rc;
+}
+
+/* Each replay step binds in its own catalog. It inherits the host's
+ * descriptors, deadline, cancellation callback and remaining work. */
+auk_status ag_child(agent *a, const auk_agent_task *task, int store, bool assertion, const char *expected) {
+    agent *c = calloc(1, sizeof(*c));
+    if (!c) return AUK_NO_MEMORY;
+    c->start = a->start;
+    c->policy = a->policy;
+    c->session = a->session;
+    c->task = task;
+    c->request = &task->request;
+    c->assertion = assertion;
+    c->expected_hash = expected;
+    c->dir = openat(a->dir, ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    c->store = store < 0 ? -1 : dup(store);
+    c->exports = -1;
+    c->filter_index = -1;
+    c->units = a->units;
+    c->scratch = a->scratch;
+    c->out = (json){.data = malloc(c->policy->output_bytes), .cap = c->policy->output_bytes - 1};
+    current_call = c;
+    auk_status rc = c->dir < 0 || (store >= 0 && c->store < 0) ? AUK_IO
+                    : !c->out.data                             ? AUK_NO_MEMORY
+                                                               : ag_poll(c);
+    if (!rc) rc = auk_catalog_create(&c->cat);
+    if (!rc) rc = task->request.op == AUK_TABLE ? ag_table(c) : ag_query(c);
+    if (!rc) rc = ag_poll(c);
+    if (!rc) rc = ag_publish(c);
+    if (!rc && c->trace.data) rc = ag_trace_merge(a, c->trace.data, c->trace.n);
+    if (rc && !a->code) {
+        if (c->code) ag_fail(a, c->code, c->message);
+        else if (c->errors) ag_fail(a, c->problems[0].code, "A statement failed to bind");
+        else a->error = c->error;
+    }
+    a->units = c->units;
+    a->scratch = c->scratch;
+    a->scans += c->scans;
+    a->discovery += c->discovery;
+    free(c->trace.data);
+    free(c->out.data);
+    ag_session_close(c);
+    auk_catalog_destroy(c->cat);
+    if (c->dir >= 0) close(c->dir);
+    current_call = a;
+    free(c);
     return rc;
 }
