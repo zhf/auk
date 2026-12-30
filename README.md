@@ -1,6 +1,8 @@
 # Auk
 
-[aukdb.com](https://aukdb.com)
+[aukdb.com](https://aukdb.com) · [MIT license](LICENSE)
+
+[![Auk CI](https://github.com/zhf/auk/actions/workflows/preview.yml/badge.svg?branch=master)](https://github.com/zhf/auk/actions/workflows/preview.yml)
 
 **A small embedded analytical database built in C17 with [FTLC](https://rysana.com/ftlc).**
 

@@ -1,20 +1,35 @@
-name: Auk developer preview
-on: [push, pull_request, workflow_dispatch]
+name: Auk CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: auk-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
+    name: Verify and package on ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Check the pinned local compiler
@@ -23,15 +38,15 @@ jobs:
           make doctor
       - name: Run engine, CLI, snapshot and frozen file tests
         run: |
-          make check
-          make portable headers
-          make ubsan
-          make OPT=-Os size test sql-contract storage-contract duckdb-api-test
+          make -j3 check
+          make -j3 portable headers
+          make -j3 ubsan
+          make -j3 OPT=-Os size test sql-contract storage-contract duckdb-api-test
       - name: Verify Arrow C, Parquet and SQL references
         run: |
           python3 -m venv build/duckdb-env
           build/duckdb-env/bin/python -m pip install duckdb==2.0.1 pyarrow==19.0.1
-          make interchange agent-reference
+          make -j3 interchange agent-reference
           make duckdb-reference
           make transaction-test durability-test
           make compare-duckdb-api
@@ -50,14 +65,17 @@ jobs:
           npm install --prefix build/node-ref --ignore-scripts --no-audit --no-fund @duckdb/node-api@2.0.1-r.2
           export AUK_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python"
           export AUK_NODE_REFERENCE="$PWD/build/node-ref/node_modules"
-          make bindings-test
+          make -j3 bindings-test
+      - name: Check agent and import paths with address and undefined behavior sanitizers
+        run: make agent-sanitize import-sanitize
       - name: Exercise concurrent writers, readers and I/O failures
         if: runner.os == 'macOS'
         run: make transaction-sanitize
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: auk-bindings-${{ matrix.os }}
           path: build/packages/
+          if-no-files-found: error
       - name: Compare the pinned DuckDB SQLLogicTest subset
         run: make conformance
       - name: Record the conformance matrix
@@ -70,7 +88,7 @@ jobs:
           done
       - name: Preserve the conformance report
         if: always() && hashFiles('build/conformance/**/results.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance-${{ matrix.os }}
           path: |
@@ -86,5 +104,12 @@ jobs:
           make bench-duckdb-api
           make bench-preview
           make bench-analytics
-          make package
-          make package-duckdb
+          make -j3 package package-duckdb
+      - name: Upload tested native packages and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: auk-native-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            build/release/*.tar.gz
+            build/release/*.sha256
