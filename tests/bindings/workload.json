@@ -1,0 +1,19 @@
+[
+  ["writer", "CREATE TABLE accounts(id INTEGER, balance BIGINT, label VARCHAR)"],
+  ["writer", "INSERT INTO accounts VALUES (1,100,'cash'),(2,50,'reserve'),(3,NULL,'reserve')"],
+  ["writer", "SELECT label, COUNT(*), SUM(balance) FROM accounts WHERE id >= ? GROUP BY label ORDER BY label", [1], [["cash",1,100],["reserve",2,50]]],
+  ["writer", "BEGIN"],
+  ["writer", "UPDATE accounts SET balance=balance-? WHERE id=?", [17,1]],
+  ["writer", "UPDATE accounts SET balance=balance+? WHERE id=?", [17,2]],
+  ["reader", "SELECT balance FROM accounts ORDER BY id", [], [[100],[50],[null]]],
+  ["writer", "SELECT balance FROM accounts ORDER BY id", [], [[83],[67],[null]]],
+  ["writer", "ROLLBACK"],
+  ["reader", "SELECT balance FROM accounts ORDER BY id", [], [[100],[50],[null]]],
+  ["writer", "BEGIN"],
+  ["writer", "UPDATE accounts SET balance=balance-? WHERE id=?", [17,1]],
+  ["writer", "UPDATE accounts SET balance=balance+? WHERE id=?", [17,2]],
+  ["writer", "DELETE FROM accounts WHERE balance IS NULL RETURNING id", [], [[3]]],
+  ["writer", "COMMIT"],
+  ["reader", "SELECT id, balance FROM accounts ORDER BY id", [], [[1,83],[2,67]]],
+  ["writer", "SELECT SUM(balance) FROM accounts WHERE id >= $lower", {"lower":1}, [[150]]]
+]

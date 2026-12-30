@@ -1,0 +1,326 @@
+{
+  "test/optimizer/compressed_materialization_many_aggregates.test": {
+    "match": "27 33 42"
+  },
+  "test/optimizer/joins/filter_on_subquery_with_aggregate.test": {
+    "match": "8"
+  },
+  "test/optimizer/outer_join_simplification_anti_on_filter.test": {
+    "match": "11 17 23 29 38"
+  },
+  "test/optimizer/statistics/statistics_join_arbitrary_condition.test": {
+    "match": "6 11 16 22 27 33 37 42 47 54 60 65 71 75 81 86 90 96 100 105 111 116 128 135 147 158 163 168"
+  },
+  "test/sql/aggregate/aggregates/test_avg.test": {
+    "error_match/binder": "97 101 105",
+    "fixture_gap/context": "28 33",
+    "fixture_gap/type": "69 91 176",
+    "match": "6 12 18 44 52 116 127 133 139 150",
+    "unsupported/binder": "182"
+  },
+  "test/sql/aggregate/aggregates/test_count.test": {
+    "error_match/binder": "49",
+    "error_match/parser": "15 20",
+    "match": "6 32",
+    "unsupported/parser": "43"
+  },
+  "test/sql/aggregate/aggregates/test_empty_aggregate.test": {
+    "match": "8 24 29"
+  },
+  "test/sql/aggregate/aggregates/test_group_on_expression.test": {
+    "match": "12 20 27 34 41 48 55 62 69"
+  },
+  "test/sql/aggregate/aggregates/test_last_noninlined.test": {
+    "match": "12 17 22 27 32 37 47"
+  },
+  "test/sql/aggregate/aggregates/test_minmax.test": {
+    "fixture_gap/type": "12 17"
+  },
+  "test/sql/aggregate/aggregates/test_simple_filter.test": {
+    "match": "5 14 23 44 53 62 71"
+  },
+  "test/sql/aggregate/aggregates/test_sum.test": {
+    "error_match/conversion": "74",
+    "error_match/parser": "95",
+    "match": "12 21 30 36 42 48 54 68",
+    "unsupported/parser": "89"
+  },
+  "test/sql/aggregate/aggregates/test_sum_fastpath.test": {
+    "match": "8 13 18 23"
+  },
+  "test/sql/aggregate/distinct/grouped/issue_5070.test": {
+    "match": "7"
+  },
+  "test/sql/aggregate/distinct/test_distinct.test": {
+    "fixture_gap/type": "64",
+    "match": "11 18 25 31 37 43 48"
+  },
+  "test/sql/aggregate/distinct/ungrouped/test_distinct_ungrouped.test": {
+    "match": "21 29 39 49 59 69 80 91 107 116 127 138 149 160 172 183"
+  },
+  "test/sql/aggregate/group/test_group_by.test": {
+    "error_match/binder": "18 89 118 184",
+    "match": "23 28 33 38 43 49 56 62 68 75 82 97 111 123 129 136 142 149 165 174 190"
+  },
+  "test/sql/aggregate/group/test_group_by_alias.test": {
+    "error_match/binder": "35 90",
+    "match": "16 23 29 43 52 61 70 78 95"
+  },
+  "test/sql/aggregate/group/test_group_by_error.test": {
+    "error_match/binder": "8 13",
+    "error_mismatch/binder-binder": "21"
+  },
+  "test/sql/aggregate/group/test_group_by_multi_column.test": {
+    "match": "11"
+  },
+  "test/sql/aggregate/group/test_group_null.test": {
+    "match": "14"
+  },
+  "test/sql/aggregate/having/test_having.test": {
+    "error_match/binder": "18",
+    "error_mismatch/binder-binder": "98",
+    "match": "12 24 31 37 43 49 61 68 75 81 88 93",
+    "unsupported/binder": "55",
+    "unsupported/parser": "104"
+  },
+  "test/sql/binder/test_alias.test": {
+    "match": "14 21 26 31 36 41 53 59 67 74 87",
+    "unsupported/parser": "80 93 102"
+  },
+  "test/sql/cte/test_cte.test": {
+    "error_match/binder": "216 222",
+    "error_match/catalog": "211",
+    "error_match/parser": "43",
+    "fixture_gap/type": "70 76 85",
+    "match": "11 16 21 26 31 36 49 55 61 91 98 121 228",
+    "unsupported/binder": "134 154",
+    "unsupported/catalog": "106",
+    "unsupported/parser": "174 194"
+  },
+  "test/sql/cte/test_cte_in_cte.test": {
+    "error_match/binder": "58",
+    "error_match/parser": "32",
+    "match": "11 16 21 26 38 44 52"
+  },
+  "test/sql/filter/test_alias_filter.test": {
+    "error_match/binder": "22 52",
+    "match": "12 28 36 44"
+  },
+  "test/sql/filter/test_constant_comparisons.test": {
+    "match": "14 19 22 27 30 35 38 43 46 51 54 59 62 67 72 77 80 85 88 93 98"
+  },
+  "test/sql/filter/test_expression_executor_select.test": {
+    "fixture_gap/context": "12 17 26 31 58 65 74 79 90"
+  },
+  "test/sql/filter/test_illegal_filters.test": {
+    "error_match/binder": "12"
+  },
+  "test/sql/filter/test_obsolete_filters.test": {
+    "match": "14 25 29 34 39 44 49 54 59 64 70 75 80 85 91 96 101 106 112 117 122 127 132 138 146 150 154 158 162 166 170 174 178 182 186 190 194 198 209 214 218 222 227 232 237 242 247 251 255 259 263 267 271 276"
+  },
+  "test/sql/filter/test_transitive_filters.test": {
+    "match": "22 28 34 40 46 54 60 66 72 78 86 91 96 101 106 113 118 123 128 133 145 151 157 163 169 177 183 189 195 201 209 214 219 224 229 236 241 246 251 256 268 276 283 289"
+  },
+  "test/sql/function/generic/case_condition.test": {
+    "match": "8"
+  },
+  "test/sql/function/generic/case_short_circuit.test": {
+    "match": "11"
+  },
+  "test/sql/function/generic/case_varchar.test": {
+    "match": "8",
+    "unsupported/parser": "22"
+  },
+  "test/sql/function/operator/test_arithmetic.test": {
+    "match": "19 28 38 47 56 65 74 84 93 103 111 121 130 139"
+  },
+  "test/sql/function/operator/test_arithmetic_sqllogic.test": {
+    "match": "41",
+    "unsupported/binder": "47"
+  },
+  "test/sql/function/operator/test_comparison.test": {
+    "error_match/conversion": "44 48",
+    "error_match/parser": "18 23 28",
+    "error_mismatch/conversion-binder": "40",
+    "match": "6 12 33 53 59 64"
+  },
+  "test/sql/function/operator/test_conjunction.test": {
+    "fixture_gap/context": "17",
+    "match": "12 23 28 33 38 43 48 53 58 63 68 73 78 83 88 93 98 104 111 118 125 132 139 146 153 160 167 174 181 188"
+  },
+  "test/sql/function/operator/test_conjunction_nulls.test": {
+    "match": "24.1 29.1 24.2 29.2 24.3 29.3 24.4 29.4 24.5 29.5 24.6 29.6 24.7 29.7 36 49 54 60"
+  },
+  "test/sql/join/inner/test_eq_ineq_join.test": {
+    "match": "17 23 28 34 39 64 70 75 81 86 111 118 124"
+  },
+  "test/sql/join/inner/test_inner_join_filter_pushdown.test": {
+    "match": "17 23 30 36 44 49 69 77"
+  },
+  "test/sql/join/inner/test_join.test": {
+    "error_match/binder": "29",
+    "match": "21 34 40 48 56 64 70 78 86 91 97"
+  },
+  "test/sql/join/inner/test_join_duplicates.test": {
+    "match": "20 25"
+  },
+  "test/sql/join/inner/test_unequal_join_duplicates.test": {
+    "match": "14 19"
+  },
+  "test/sql/join/inner/test_varchar_join.test": {
+    "match": "5 9 13 17 21"
+  },
+  "test/sql/join/left_outer/left_join_issue_1172.test": {
+    "match": "30 35 40 48 53 58 66 71 76 99 119"
+  },
+  "test/sql/join/left_outer/left_join_issue_24540.test": {
+    "match": "5"
+  },
+  "test/sql/join/left_outer/left_join_issue_6341.test": {
+    "match": "18 24 30"
+  },
+  "test/sql/join/left_outer/test_left_join_filter_pushdown.test": {
+    "match": "17 27 47 57 67",
+    "unsupported/binder": "37"
+  },
+  "test/sql/join/left_outer/test_left_outer.test": {
+    "match": "20 29 38 46 54 63 74 82 90 98 107 114 125 133 140 147 156 163 169 176",
+    "unsupported/binder": "182"
+  },
+  "test/sql/optimizer/expression/test_conjunction_optimization.test": {
+    "match": "15 20 25 30 34 41 46 54 62 68 76 84 92 100 108"
+  },
+  "test/sql/optimizer/expression/test_cse.test": {
+    "match": "15 21 27 33 39 46 52 65 73"
+  },
+  "test/sql/optimizer/expression/test_date_subtract_filter.test": {
+    "match": "11"
+  },
+  "test/sql/order/hugeint_order_by_extremes.test": {
+    "match": "11 21"
+  },
+  "test/sql/order/limit_union.test": {
+    "match": "5 16"
+  },
+  "test/sql/order/test_limit.test": {
+    "error_match/binder": "50 56 62 68",
+    "error_match/conversion": "89",
+    "error_match/invalid_input": "205 211 288 294 306",
+    "fixture_gap/context": "32 83 107 114 124 136 144 152",
+    "match": "12 18 38 44 128 156 165 174 184 194 220 234 244 254 264 272 280 314"
+  },
+  "test/sql/order/test_limit_cte.test": {
+    "match": "5 12"
+  },
+  "test/sql/order/test_nulls_first.test": {
+    "fixture_gap/context": "116 121 126 131",
+    "match": "15 21 27 33 46 53 60 68 75 83 89 97 107"
+  },
+  "test/sql/order/test_order_by.test": {
+    "error_match/binder": "181",
+    "match": "11 17 24 31 39 47 54 61 69 75 81 87 93 99 105 112 119 127 133 140 149 157 165 172 189"
+  },
+  "test/sql/projection/test_complex_expressions.test": {
+    "match": "11 20 25 31 37 45 53 62 67 82 88 95 99 103 108 114 120 125 132 136 142 147 152 156 169 174 180 186 193 197"
+  },
+  "test/sql/projection/test_scalar_projection.test": {
+    "error_match/parser": "46 51",
+    "match": "5 10 15 20 25 30 35 40 57"
+  },
+  "test/sql/projection/test_simple_projection.test": {
+    "fixture_gap/context": "19",
+    "match": "10 14 24 30 43 51 56 62 69"
+  },
+  "test/sql/setops/test_setops.test": {
+    "match": "5 11 17 24 33 55 62 71 77 84 89 96 103 109",
+    "unsupported/parser": "38 42 117"
+  },
+  "test/sql/setops/test_union_error.test": {
+    "error_match/conversion": "5"
+  },
+  "test/sql/setops/test_union_order.test": {
+    "match": "5 13"
+  },
+  "test/sql/setops/union_aggregate.test": {
+    "match": "5 12 25 30 38 52 62"
+  },
+  "test/sql/setops/union_all_projection_pushdown.test": {
+    "match": "11 16 21 26 31 37 43 50 55 60 65 70 75 80"
+  },
+  "test/sql/subquery/exists/test_correlated_exists_with_derived_table.test": {
+    "match": "11 22"
+  },
+  "test/sql/subquery/exists/test_scalar_exists.test": {
+    "match": "5 16 24 29"
+  },
+  "test/sql/subquery/exists/test_uncorrelated_exists_subquery.test": {
+    "match": "15 23 31 35 44 49 55 61 67 73 81 89 94 102 111"
+  },
+  "test/sql/subquery/scalar/coalesce_subquery.test": {
+    "match": "5"
+  },
+  "test/sql/subquery/scalar/test_correlated_subquery_where.test": {
+    "match": "9 16"
+  },
+  "test/sql/subquery/scalar/test_grouped_correlated_subquery.test": {
+    "error_match/binder": "68 74 162",
+    "match": "17 25 33 41 49 59 127 156",
+    "unsupported/binder": "80 88 93 99 104 110 118 147",
+    "unsupported/catalog": "134"
+  },
+  "test/sql/subquery/scalar/test_issue_4216.test": {
+    "match": "11 17 24"
+  },
+  "test/sql/subquery/scalar/test_join_in_subquery.test": {
+    "match": "11"
+  },
+  "test/sql/subquery/scalar/test_uncorrelated_varchar_subquery.test": {
+    "match": "19 24 29 34 40 47 52 59"
+  },
+  "test/sql/topn/test_top_n_nulls_first.test": {
+    "match": "11 17 23 29"
+  },
+  "test/sql/types/date/test_date.test": {
+    "error_match/binder": "48 52 56 61",
+    "error_match/conversion": "72 76 80 84 88 92",
+    "error_mismatch/conversion-conversion": "96",
+    "match": "13 20 27 34 41 66 101"
+  },
+  "test/sql/types/decimal/decimal_aggregates.test": {
+    "fixture_gap/type": "70 81",
+    "match": "5 12 26 39 53"
+  },
+  "test/sql/types/decimal/decimal_overflow_table.test": {
+    "error_match/range": "39",
+    "match": "12 17 23 28 34 44"
+  },
+  "test/sql/types/decimal/test_decimal.test": {
+    "error_match/binder": "135 141 147 153 158 169 174 179 184 189 194",
+    "error_match/conversion": "36 60 65",
+    "error_match/parser": "163",
+    "match": "6 12 18 24 30 42 48 54 71 77 82 87 92 97 102 107 112 118 123 128"
+  },
+  "test/sql/types/null/test_boolean_null.test": {
+    "match": "9 15 21 27 33 48 66 81 92"
+  },
+  "test/sql/types/null/test_is_null.test": {
+    "unsupported/binder": "12 19"
+  },
+  "test/sql/types/null/test_null.test": {
+    "error_match/invalid_input": "38",
+    "match": "6 12 17 23 29 47 59 67 75 83 91"
+  },
+  "test/sql/types/null/test_null_aggr.test": {
+    "match": "15 23 29 39 50"
+  },
+  "test/sql/types/timestamp/test_timestamp.test": {
+    "error_match/binder": "72 81 85 89 93",
+    "error_match/conversion": "38 42 46",
+    "error_mismatch/conversion-binder": "161",
+    "match": "14 20 26 32 50 62 67 76 109 114 119 124 129 134 139 144 149 155",
+    "unsupported/binder": "97"
+  },
+  "test/sql/window/test_duplicate_partition.test": {
+    "match": "12 23 34 45 56 68 80 91"
+  }
+}

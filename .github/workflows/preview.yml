@@ -1,0 +1,90 @@
+name: Teal developer preview
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check the pinned local compiler
+        run: |
+          make bootstrap
+          make doctor
+      - name: Run engine, CLI, snapshot and frozen file tests
+        run: |
+          make check
+          make portable headers
+          make ubsan
+          make OPT=-Os size test sql-contract storage-contract duckdb-api-test
+      - name: Verify Arrow C, Parquet and SQL references
+        run: |
+          python3 -m venv build/duckdb-env
+          build/duckdb-env/bin/python -m pip install duckdb==2.0.1 pyarrow==19.0.1
+          make interchange
+          make duckdb-reference
+          make transaction-test durability-test
+          make compare-duckdb-api
+          make BATCH_CALLS=4 compare-batch-api
+          make NUMERIC_CALLS=4 compare-numeric-api
+          make TEXT_CALLS=4 compare-text-api
+          make ORDER_CALLS=3 compare-order-api
+          make ANALYTICS_CALLS=3 compare-analytics-api
+          make tpch-setup
+          make tpch-check
+          make bench-text-memory
+      - name: Verify Python and Node.js packages and shared catalog
+        run: |
+          python3 -m venv build/bind-env
+          build/bind-env/bin/python -m pip install build wheel setuptools
+          npm install --prefix build/node-ref --ignore-scripts --no-audit --no-fund @duckdb/node-api@2.0.1-r.2
+          export TEAL_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python"
+          export TEAL_NODE_REFERENCE="$PWD/build/node-ref/node_modules"
+          make bindings-test
+      - name: Exercise concurrent writers, readers and I/O failures
+        if: runner.os == 'macOS'
+        run: make transaction-sanitize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teal-bindings-${{ matrix.os }}
+          path: build/packages/
+      - name: Compare the pinned DuckDB SQLLogicTest subset
+        run: make conformance
+      - name: Record the conformance matrix
+        if: always()
+        run: |
+          for report in build/conformance/matrix.md build/conformance/duckdb/matrix.md; do
+            if test -f "$report"; then
+              sed '/^## Differences by source line/,$d' "$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Preserve the conformance report
+        if: always() && hashFiles('build/conformance/**/results.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-${{ matrix.os }}
+          path: |
+            build/conformance/matrix.md
+            build/conformance/results.json
+            build/conformance/observed.json
+            build/conformance/duckdb/matrix.md
+            build/conformance/duckdb/results.json
+            build/conformance/duckdb/observed.json
+      - name: Check independent benchmark answers and package
+        run: |
+          make bench
+          make bench-duckdb-api
+          make bench-preview
+          make bench-analytics
+          make package
+          make package-duckdb
