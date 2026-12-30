@@ -1,4 +1,4 @@
-"""Embedded Teal database. SQL runs in the bundled C engine."""
+"""Embedded Auk database. SQL runs in the bundled C engine."""
 
 from __future__ import annotations
 from collections.abc import Mapping

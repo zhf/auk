@@ -1,4 +1,4 @@
-import { Database, Value, decimal } from "tealdb";
+import { Database, Value, decimal } from "aukdb";
 async function example(): Promise<Value[][]> {
     const db = await Database.create();
     const c = await db.connect();

@@ -24,7 +24,7 @@ static uint32_t little(const uint8_t *p, unsigned bytes) {
 }
 
 static int64_t bigint(const uint8_t *p) {
-    uint64_t v = teal_le64(p);
+    uint64_t v = auk_le64(p);
     return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)~v;
 }
 
@@ -134,7 +134,7 @@ typedef struct {
     pq_span dictionary;
     size_t row;
     size_t remaining;
-    teal_status error;
+    auk_status error;
     bool optional;
 } decoder;
 
@@ -154,27 +154,27 @@ static bool plain_slot(decoder *d, pq_span *data, size_t index, int64_t *v) {
     }
     if (t->physical == 6) {
         if (data->n < 4) return false;
-        size_t n = teal_le32(data->p);
+        size_t n = auk_le32(data->p);
         pq_take(data, 4, NULL);
-        if (n > data->n || !teal_valid_text((const char *)data->p, n)) return false;
-        d->error = teal_save_text(t->texts, (const char *)data->p, n, 256u * 1024u * 1024u, v);
-        return d->error == TEAL_OK && pq_take(data, n, NULL);
+        if (n > data->n || !auk_valid_text((const char *)data->p, n)) return false;
+        d->error = auk_save_text(t->texts, (const char *)data->p, n, 256u * 1024u * 1024u, v);
+        return d->error == AUK_OK && pq_take(data, n, NULL);
     }
     if (data->n < t->width) return false;
     if (t->physical == 7) {
         uint64_t raw = data->p[0] & 128 ? UINT64_MAX : 0;
         for (unsigned i = 0; i < t->width; i++) raw = (raw << 8) | data->p[i];
         *v = (int64_t)raw;
-    } else if (t->physical == 1) *v = (int32_t)teal_le32(data->p);
+    } else if (t->physical == 1) *v = (int32_t)auk_le32(data->p);
     else *v = bigint(data->p);
-    if (t->type.id == TEAL_DOUBLE) {
+    if (t->type.id == AUK_DOUBLE) {
         double real;
         memcpy(&real, v, 8);
         if (!isfinite(real)) return false;
     }
-    if ((t->type.id == TEAL_DATE || t->type.id == TEAL_TIMESTAMP) && !teal_valid_time((teal_type)t->type.id, *v))
+    if ((t->type.id == AUK_DATE || t->type.id == AUK_TIMESTAMP) && !auk_valid_time((auk_type)t->type.id, *v))
         return false;
-    if (t->type.id == TEAL_DECIMAL) {
+    if (t->type.id == AUK_DECIMAL) {
         int64_t power = 1;
         for (unsigned i = 0; i < t->type.precision; i++) power *= 10;
         if (*v <= -power || *v >= power) return false;
@@ -211,7 +211,7 @@ static bool data_page(decoder *d, const pq_record *h, bool v2, pq_span levels, p
     } else if (d->optional) {
         size_t mode;
         if (!pq_size(h, 3, PQ_I32, &mode) || mode != RLE || data.n < 4) return false;
-        size_t bytes = teal_le32(data.p);
+        size_t bytes = auk_le32(data.p);
         pq_take(&data, 4, NULL);
         if (!pq_take(&data, bytes, &levels)) return false;
     }
@@ -220,7 +220,7 @@ static bool data_page(decoder *d, const pq_record *h, bool v2, pq_span levels, p
     runs indices = {0};
     bool boolean_rle = d->layout && d->layout->physical == 0 && encoding == RLE;
     if (boolean_rle) {
-        if (data.n < 4 || teal_le32(data.p) != data.n - 4) return false;
+        if (data.n < 4 || auk_le32(data.p) != data.n - 4) return false;
         pq_take(&data, 4, NULL);
         indices.width = 1;
         indices.bytes = data;
@@ -288,7 +288,7 @@ static bool data_page(decoder *d, const pq_record *h, bool v2, pq_span levels, p
            (encoding == PLAIN ? data.n == 0 : end_runs(&indices, count - missing));
 }
 
-static teal_status read_pages(pq_span data, size_t data_offset, bool snappy, decoder *d, uint8_t **owned_dict) {
+static auk_status read_pages(pq_span data, size_t data_offset, bool snappy, decoder *d, uint8_t **owned_dict) {
     size_t chunk_size = data.n;
     while (data.n) {
         size_t offset = chunk_size - data.n;
@@ -296,7 +296,7 @@ static teal_status read_pages(pq_span data, size_t data_offset, bool snappy, dec
         size_t kind, size, compressed, count, encoding;
         if (!pq_read(&data, &page) || !pq_size(&page, 1, PQ_I32, &kind) || !pq_size(&page, 2, PQ_I32, &size) ||
             !pq_size(&page, 3, PQ_I32, &compressed) || (kind != DATA && kind != DICTIONARY && kind != DATA_V2))
-            return TEAL_INPUT;
+            return AUK_INPUT;
         bool dict = kind == DICTIONARY, v2 = kind == DATA_V2;
         if (!pq_subrecord(&page,
                           dict ? 7
@@ -304,20 +304,20 @@ static teal_status read_pages(pq_span data, size_t data_offset, bool snappy, dec
                                : 5,
                           &h) ||
             !pq_size(&h, 1, PQ_I32, &count) || !pq_size(&h, v2 ? 4 : 2, PQ_I32, &encoding))
-            return TEAL_INPUT;
+            return AUK_INPUT;
         if (dict) {
             if (offset || !data_offset || d->dictionary.p || (!d->layout && (count != size / 8 || size % 8)) ||
                 (encoding != PLAIN && encoding != PLAIN_DICTIONARY))
-                return TEAL_INPUT;
-        } else if (offset < data_offset || count > d->remaining) return TEAL_INPUT;
-        if (size > MAX_PAGE) return TEAL_RESOURCE_LIMIT;
+                return AUK_INPUT;
+        } else if (offset < data_offset || count > d->remaining) return AUK_INPUT;
+        if (size > MAX_PAGE) return AUK_RESOURCE_LIMIT;
         pq_span payload;
-        if (!pq_take(&data, compressed, &payload)) return TEAL_INPUT;
-        if (dict && chunk_size - data.n != data_offset) return TEAL_INPUT;
+        if (!pq_take(&data, compressed, &payload)) return AUK_INPUT;
+        if (dict && chunk_size - data.n != data_offset) return AUK_INPUT;
         if (page.type[4]) {
             int64_t crc;
-            if (!pq_number(&page, 4, PQ_I32, &crc) || (uint32_t)crc != teal_crc32(payload.p, payload.n))
-                return TEAL_INPUT;
+            if (!pq_number(&page, 4, PQ_I32, &crc) || (uint32_t)crc != auk_crc32(payload.p, payload.n))
+                return AUK_INPUT;
         }
         bool decompress = snappy;
         pq_span levels = {0};
@@ -325,48 +325,48 @@ static teal_status read_pages(pq_span data, size_t data_offset, bool snappy, dec
             size_t definition, repetition;
             if (!pq_size(&h, 5, PQ_I32, &definition) || !pq_size(&h, 6, PQ_I32, &repetition) || repetition ||
                 definition > size || !pq_take(&payload, definition, &levels) || h.type[7] > PQ_FALSE)
-                return TEAL_INPUT;
+                return AUK_INPUT;
             size -= definition;
             decompress = snappy && h.type[7] != PQ_FALSE;
         }
         uint8_t *buffer = NULL;
         if (decompress) {
             buffer = malloc(size ? size : 1);
-            if (!buffer) return TEAL_NO_MEMORY;
+            if (!buffer) return AUK_NO_MEMORY;
             if (!unpack(payload, buffer, size)) {
                 free(buffer);
-                return TEAL_INPUT;
+                return AUK_INPUT;
             }
             payload = (pq_span){buffer, size};
-        } else if (payload.n != size) return TEAL_INPUT;
+        } else if (payload.n != size) return AUK_INPUT;
         if (dict) {
             d->dictionary = payload;
             *owned_dict = buffer;
             if (d->layout) {
-                if (!d->layout->physical || count > MAX_PAGE / sizeof(int64_t)) return TEAL_INPUT;
+                if (!d->layout->physical || count > MAX_PAGE / sizeof(int64_t)) return AUK_INPUT;
                 d->entries = calloc(count ? count : 1, sizeof(int64_t));
-                if (!d->entries) return TEAL_NO_MEMORY;
+                if (!d->entries) return AUK_NO_MEMORY;
                 d->entries_count = count;
                 for (size_t j = 0; j < count; j++)
-                    if (!plain_slot(d, &payload, j, d->entries + j)) return d->error ? d->error : TEAL_INPUT;
-                if (payload.n) return TEAL_INPUT;
+                    if (!plain_slot(d, &payload, j, d->entries + j)) return d->error ? d->error : AUK_INPUT;
+                if (payload.n) return AUK_INPUT;
             }
         } else {
             bool ok = data_page(d, &h, v2, levels, payload, count, encoding);
             free(buffer);
-            if (!ok) return d->error ? d->error : TEAL_INPUT;
+            if (!ok) return d->error ? d->error : AUK_INPUT;
             d->remaining -= count;
             d->row += count;
         }
     }
-    return d->remaining ? TEAL_INPUT : TEAL_OK;
+    return d->remaining ? AUK_INPUT : AUK_OK;
 }
 
-teal_status pq_decode_chunk(pq_span data, size_t data_offset, bool snappy, bool optional, column_storage *column,
+auk_status pq_decode_chunk(pq_span data, size_t data_offset, bool snappy, bool optional, column_storage *column,
                             size_t row, size_t count, const pq_layout *layout) {
     decoder d = {.layout = layout, .column = column, .row = row, .remaining = count, .optional = optional};
     uint8_t *owned_dict = NULL;
-    teal_status rc = read_pages(data, data_offset, snappy, &d, &owned_dict);
+    auk_status rc = read_pages(data, data_offset, snappy, &d, &owned_dict);
     free(d.entries);
     free(owned_dict);
     return rc;

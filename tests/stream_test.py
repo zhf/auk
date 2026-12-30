@@ -20,7 +20,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "stream.csv"
         lookup = Path(tmp) / "lookup.csv"
-        db = Path(tmp) / "test.teal"
+        db = Path(tmp) / "test.auk"
 
         def check(sql, expected=None, args=(), source=path, right=None, pipe=None, error=None):
             nonlocal checks

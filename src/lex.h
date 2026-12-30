@@ -1,5 +1,5 @@
-#ifndef TEAL_LEX_H
-#define TEAL_LEX_H
+#ifndef AUK_LEX_H
+#define AUK_LEX_H
 #include "internal.h"
 #include <string.h>
 #include <strings.h>
@@ -35,7 +35,7 @@ static inline bool sql_name_is(tok t, const char *s) {
     return t.kind == ID && strlen(s) == t.n && !strncasecmp(t.p, s, t.n);
 }
 
-static inline teal_comparison sql_comparison(int kind) {
+static inline auk_comparison sql_comparison(int kind) {
     switch (kind) {
     case '=': return CMP_EQ;
     case NE: return CMP_NE;
@@ -58,7 +58,7 @@ static inline const char *sql_quote_end(const char *p, const char *end) {
     return NULL;
 }
 
-static inline const char *sql_token(tok *t, const char *p, const char *end, teal_dialect dialect, bool catalog,
+static inline const char *sql_token(tok *t, const char *p, const char *end, auk_dialect dialect, bool catalog,
                                     bool signed_literal) {
     while (p < end && sql_space((unsigned char)*p)) ++p;
     if (catalog) {
@@ -102,7 +102,7 @@ static inline const char *sql_token(tok *t, const char *p, const char *end, teal
         int next = p < end ? (unsigned char)*p : 0;
         switch (ch) {
         case '$':
-            if (!catalog && dialect != TEAL_NATIVE && sql_digit(next)) {
+            if (!catalog && dialect != AUK_NATIVE && sql_digit(next)) {
                 while (p < end && sql_digit(*p)) ++p;
                 kind = '?';
             }
@@ -112,16 +112,16 @@ static inline const char *sql_token(tok *t, const char *p, const char *end, teal
             if (next == '-') kind = BAD;
             break;
         case '?':
-            if (dialect == TEAL_POSTGRES_18) kind = BAD;
+            if (dialect == AUK_POSTGRES_18) kind = BAD;
             break;
         case ':':
-            if (next == ':' && (catalog || dialect != TEAL_NATIVE)) kind = DCOLON;
+            if (next == ':' && (catalog || dialect != AUK_NATIVE)) kind = DCOLON;
             break;
         case '/':
             if (next == '/' && catalog) kind = IDIV;
             break;
         case '=':
-            if (next == '=' && catalog && dialect == TEAL_DUCKDB_2) ++p;
+            if (next == '=' && catalog && dialect == AUK_DUCKDB_2) ++p;
             break;
         case '!':
             if (next == '=') kind = NE;

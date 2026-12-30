@@ -12,24 +12,24 @@ typedef struct {
 } field;
 
 typedef struct {
-    teal_node nodes[TEAL_EXPR_MAX + 1];
-    tok locations[TEAL_EXPR_MAX + 1];
-    field fields[TEAL_EXPR_MAX + 1];
+    auk_node nodes[AUK_EXPR_MAX + 1];
+    tok locations[AUK_EXPR_MAX + 1];
+    field fields[AUK_EXPR_MAX + 1];
     uint8_t used;
 } expr_tree;
 
 typedef struct {
     const char *sql, *cursor, *end;
     tok current;
-    teal_error *error;
+    auk_error *error;
     expr_tree *tree;
-    teal_dialect dialect;
+    auk_dialect dialect;
     int numbered;
     bool in_expression, memory_failure;
 } parser;
 
 typedef struct {
-    teal_aggregate aggregate;
+    auk_aggregate aggregate;
     field argument;
 } aggregate_expr;
 
@@ -40,11 +40,11 @@ typedef struct {
 
 typedef struct {
     key_expr projection, group, order;
-    aggregate_expr aggregates[TEAL_MAX_COLUMNS];
+    aggregate_expr aggregates[AUK_MAX_COLUMNS];
     aggregate_expr having;
     tok threshold;
     size_t aggregate_count;
-    field fields[TEAL_MAX_COLUMNS];
+    field fields[AUK_MAX_COLUMNS];
     size_t field_count;
     field tie;
     tok limit;
@@ -53,8 +53,8 @@ typedef struct {
     field keys[2];
     tok bounds[2];
     query_kind kind;
-    teal_comparison comparison;
-    uint8_t roots[TEAL_MAX_COLUMNS], predicate;
+    auk_comparison comparison;
+    uint8_t roots[AUK_MAX_COLUMNS], predicate;
     bool descending, tie_descending, nulls_first, explicit_nulls, left_join;
 } query;
 
@@ -100,7 +100,7 @@ static bool parse_field(parser *p, field *f) {
 
 /* Recognize and consume a supported aggregate name once. A cast of an
  * ordinary expression must leave the cursor untouched for primary(). */
-static teal_aggregate take_aggregate(parser *p) {
+static auk_aggregate take_aggregate(parser *p) {
     if (word(p->current, "cast")) {
         parser look = *p;
         advance(&look);
@@ -108,40 +108,40 @@ static teal_aggregate take_aggregate(parser *p) {
         advance(&look);
         if (!take(&look, "sum")) return 0;
         *p = look;
-        return TEAL_SUM_AMOUNT;
+        return AUK_SUM_AMOUNT;
     }
-    if (take(p, "sum")) return TEAL_SUM_DOUBLE;
-    if (take(p, "count")) return TEAL_COUNT_AMOUNT;
-    if (take(p, "min")) return TEAL_MIN_AMOUNT;
-    if (take(p, "max")) return TEAL_MAX_AMOUNT;
-    if (take(p, "avg")) return TEAL_AVG_AMOUNT;
+    if (take(p, "sum")) return AUK_SUM_DOUBLE;
+    if (take(p, "count")) return AUK_COUNT_AMOUNT;
+    if (take(p, "min")) return AUK_MIN_AMOUNT;
+    if (take(p, "max")) return AUK_MAX_AMOUNT;
+    if (take(p, "avg")) return AUK_AVG_AMOUNT;
     return 0;
 }
 
-static bool parse_aggregate(parser *p, aggregate_expr *a, teal_aggregate op) {
+static bool parse_aggregate(parser *p, aggregate_expr *a, auk_aggregate op) {
     if (!op) return fail(p, p->current, "expected aggregate function");
     a->aggregate = op;
     if (!expect(p, '(', "expected '(' after aggregate")) return false;
-    if (op == TEAL_COUNT_AMOUNT && p->current.kind == '*') {
-        a->aggregate = TEAL_COUNT_ALL;
+    if (op == AUK_COUNT_AMOUNT && p->current.kind == '*') {
+        a->aggregate = AUK_COUNT_ALL;
         advance(p);
     } else if (!parse_field(p, &a->argument)) return false;
     if (!expect(p, ')', "expected ')' after aggregate argument")) return false;
-    if (op == TEAL_SUM_AMOUNT)
+    if (op == AUK_SUM_AMOUNT)
         return keyword(p, "as", "expected AS") && keyword(p, "bigint", "expected BIGINT") &&
                expect(p, ')', "expected ')' after BIGINT");
-    if (op == TEAL_SUM_DOUBLE && p->current.kind == DCOLON) {
+    if (op == AUK_SUM_DOUBLE && p->current.kind == DCOLON) {
         advance(p);
-        a->aggregate = TEAL_SUM_AMOUNT;
+        a->aggregate = AUK_SUM_AMOUNT;
         return keyword(p, "bigint", "expected BIGINT");
     }
     return true;
 }
 
-static bool aggregates(parser *p, query *q, teal_aggregate op, query_kind kind) {
+static bool aggregates(parser *p, query *q, auk_aggregate op, query_kind kind) {
     q->kind = kind;
     for (;;) {
-        if (q->aggregate_count == (size_t)TEAL_MAX_COLUMNS - (kind == GROUPED))
+        if (q->aggregate_count == (size_t)AUK_MAX_COLUMNS - (kind == GROUPED))
             return fail(p, p->current,
                         kind == GROUPED ? "at most three aggregates per group" : "at most four scalar aggregates");
         if (!parse_aggregate(p, &q->aggregates[q->aggregate_count++], op)) return false;
@@ -161,9 +161,9 @@ static bool parse_key(parser *p, key_expr *expr) {
     return true;
 }
 
-static uint8_t node(parser *p, tok at, teal_node n) {
+static uint8_t node(parser *p, tok at, auk_node n) {
     expr_tree *tree = p->tree;
-    if (tree->used == TEAL_EXPR_MAX) {
+    if (tree->used == AUK_EXPR_MAX) {
         fail(p, at, "expression exceeds node limit");
         return 0;
     }
@@ -191,26 +191,26 @@ static uint8_t primary(parser *p, unsigned depth) {
                 fail(p, t, "expected digits immediately after minus sign");
                 return 0;
             }
-            teal_integer num = {.negative = true};
+            auk_integer num = {.negative = true};
             for (size_t j = 0; j < digits.n; ++j)
-                if (!teal_integer_push(&num, digits.p[j])) {
+                if (!auk_integer_push(&num, digits.p[j])) {
                     fail(p, t, "integer literal outside BIGINT range");
                     return 0;
                 }
             advance(p);
-            return node(p, t, (teal_node){.op = EX_INTEGER, .integer = teal_integer_value(num)});
+            return node(p, t, (auk_node){.op = EX_INTEGER, .integer = auk_integer_value(num)});
         }
         uint8_t a = expression(p, t.kind == '-' ? 7 : 3, depth + 1);
-        return a ? node(p, t, (teal_node){.op = t.kind == '-' ? EX_NEG : EX_NOT, .a = a}) : 0;
+        return a ? node(p, t, (auk_node){.op = t.kind == '-' ? EX_NEG : EX_NOT, .a = a}) : 0;
     }
     if (t.kind == NUM) {
         int64_t value;
-        if (!teal_parse_i64(t.p, t.n, &value)) {
+        if (!auk_parse_i64(t.p, t.n, &value)) {
             fail(p, t, "integer literal outside BIGINT range");
             return 0;
         }
         advance(p);
-        return node(p, t, (teal_node){.op = EX_INTEGER, .integer = value});
+        return node(p, t, (auk_node){.op = EX_INTEGER, .integer = value});
     }
     if (t.kind == APPROX) {
         double value;
@@ -219,25 +219,25 @@ static uint8_t primary(parser *p, unsigned depth) {
             return 0;
         }
         advance(p);
-        return node(p, t, (teal_node){.op = EX_REAL, .real = value});
+        return node(p, t, (auk_node){.op = EX_REAL, .real = value});
     }
     if (t.kind == STR || word(t, "date") || word(t, "timestamp")) {
-        teal_opcode op = t.kind == STR ? EX_TEXT : word(t, "date") ? EX_DATE : EX_TIMESTAMP;
+        auk_opcode op = t.kind == STR ? EX_TEXT : word(t, "date") ? EX_DATE : EX_TIMESTAMP;
         if (t.kind != STR) advance(p);
         tok literal = p->current;
         if (!expect(p, STR, "expected quoted literal")) return 0;
-        return node(p, literal, (teal_node){.op = op});
+        return node(p, literal, (auk_node){.op = op});
     }
-    if (take(p, "null")) return node(p, t, (teal_node){.op = EX_NULL});
+    if (take(p, "null")) return node(p, t, (auk_node){.op = EX_NULL});
     if (take(p, "true") || take(p, "false"))
-        return node(p, t, (teal_node){.op = EX_BOOL, .integer = word(t, "true")});
+        return node(p, t, (auk_node){.op = EX_BOOL, .integer = word(t, "true")});
     if (take(p, "coalesce")) {
         if (!expect(p, '(', "expected '(' after COALESCE")) return 0;
         uint8_t a = expression(p, 1, depth + 1);
         if (!a || !expect(p, ',', "expected second COALESCE argument")) return 0;
         uint8_t b = expression(p, 1, depth + 1);
         if (!b || !expect(p, ')', "expected ')' after COALESCE")) return 0;
-        return node(p, t, (teal_node){.op = EX_COALESCE, .a = a, .b = b});
+        return node(p, t, (auk_node){.op = EX_COALESCE, .a = a, .b = b});
     }
     if (take(p, "case")) {
         if (!keyword(p, "when", "expected WHEN")) return 0;
@@ -245,15 +245,15 @@ static uint8_t primary(parser *p, unsigned depth) {
         if (!a || !keyword(p, "then", "expected THEN")) return 0;
         uint8_t b = expression(p, 1, depth + 1);
         if (!b) return 0;
-        uint8_t c = take(p, "else") ? expression(p, 1, depth + 1) : node(p, t, (teal_node){.op = EX_NULL});
+        uint8_t c = take(p, "else") ? expression(p, 1, depth + 1) : node(p, t, (auk_node){.op = EX_NULL});
         if (!c || !keyword(p, "end", "expected END")) return 0;
-        return node(p, t, (teal_node){.op = EX_CASE, .a = a, .b = b, .c = c});
+        return node(p, t, (auk_node){.op = EX_CASE, .a = a, .b = b, .c = c});
     }
     if (take(p, "cast")) {
         if (!expect(p, '(', "expected '(' after CAST")) return 0;
         uint8_t a = expression(p, 1, depth + 1);
         if (!a || !keyword(p, "as", "expected AS")) return 0;
-        teal_opcode op;
+        auk_opcode op;
         if (take(p, "double")) {
             take(p, "precision");
             op = EX_DOUBLE;
@@ -264,16 +264,16 @@ static uint8_t primary(parser *p, unsigned depth) {
             return 0;
         }
         if (!expect(p, ')', "expected ')' after CAST")) return 0;
-        return node(p, t, (teal_node){.op = op, .a = a});
+        return node(p, t, (auk_node){.op = op, .a = a});
     }
     field f = {0};
     if (!parse_field(p, &f)) return 0;
-    uint8_t id = node(p, t, (teal_node){.op = EX_FIELD});
+    uint8_t id = node(p, t, (auk_node){.op = EX_FIELD});
     p->tree->fields[id] = f;
     return id;
 }
 
-static int operator_level(tok t, teal_opcode *op) {
+static int operator_level(tok t, auk_opcode *op) {
     if (word(t, "or")) {
         *op = EX_OR;
         return 1;
@@ -286,9 +286,9 @@ static int operator_level(tok t, teal_opcode *op) {
         *op = EX_IS_NULL;
         return 4;
     }
-    teal_comparison cmp = sql_comparison(t.kind);
+    auk_comparison cmp = sql_comparison(t.kind);
     if (cmp) {
-        *op = (teal_opcode)(EX_EQ + cmp - CMP_EQ);
+        *op = (auk_opcode)(EX_EQ + cmp - CMP_EQ);
         return 4;
     }
     switch (t.kind) {
@@ -302,14 +302,14 @@ static int operator_level(tok t, teal_opcode *op) {
 }
 
 static uint8_t expression(parser *p, int precedence, unsigned depth) {
-    if (depth > TEAL_EXPR_DEPTH) {
+    if (depth > AUK_EXPR_DEPTH) {
         fail(p, p->current, "expression nesting limit exceeded");
         return 0;
     }
     uint8_t a = primary(p, depth);
     while (a) {
         tok t = p->current;
-        teal_opcode op = EX_NULL;
+        auk_opcode op = EX_NULL;
         int level = operator_level(t, &op);
         if (level < precedence) break;
         advance(p);
@@ -321,7 +321,7 @@ static uint8_t expression(parser *p, int precedence, unsigned depth) {
             b = expression(p, level + 1, depth + 1);
             if (!b) return 0;
         }
-        a = node(p, t, (teal_node){.op = op, .a = a, .b = b});
+        a = node(p, t, (auk_node){.op = op, .a = a, .b = b});
     }
     return a;
 }
@@ -334,7 +334,7 @@ static uint8_t parse_expr(parser *p) {
 }
 
 static bool parse_projection(parser *p, query *q) {
-    teal_aggregate op = take_aggregate(p);
+    auk_aggregate op = take_aggregate(p);
     if (op) return aggregates(p, q, op, SCALAR);
 
     /* A grouped select starts with a key, then an aggregate. Look ahead
@@ -354,7 +354,7 @@ static bool parse_projection(parser *p, query *q) {
     }
     q->kind = JOIN_ROWS;
     for (;;) {
-        if (q->field_count == TEAL_MAX_COLUMNS) return fail(p, p->current, "at most four columns");
+        if (q->field_count == AUK_MAX_COLUMNS) return fail(p, p->current, "at most four columns");
         uint8_t id = parse_expr(p);
         if (!id) return false;
         q->roots[q->field_count] = id;
@@ -519,7 +519,7 @@ static bool resolve(parser *p, const query *q, field f, field_id *out) {
     return true;
 }
 
-static bool bind_filter(parser *p, const query *q, teal_statement *s) {
+static bool bind_filter(parser *p, const query *q, auk_statement *s) {
     if (!q->keys[0].name.p) return true;
     s->filtered = true;
     if (q->bounds[0].kind != q->bounds[1].kind)
@@ -530,13 +530,13 @@ static bool bind_filter(parser *p, const query *q, teal_statement *s) {
         if (!resolve(p, q, q->keys[i], &id)) return false;
         if (id != EVENT_ID) return fail(p, q->keys[i].name, "expected events.event_id filter");
         tok bound = q->bounds[i];
-        if (!s->parameters && !teal_parse_i64(bound.p, bound.n, &s->bounds[i]))
+        if (!s->parameters && !auk_parse_i64(bound.p, bound.n, &s->bounds[i]))
             return fail(p, bound, "integer literal outside BIGINT range");
     }
     return true;
 }
 
-static bool bind_group(parser *p, const query *q, teal_statement *s) {
+static bool bind_group(parser *p, const query *q, auk_statement *s) {
     const key_expr clauses[] = {q->projection, q->group, q->order};
     for (size_t i = 0; i < 3; ++i) {
         field f = clauses[i].column;
@@ -545,7 +545,7 @@ static bool bind_group(parser *p, const query *q, teal_statement *s) {
         if (!resolve(p, q, f, &id)) return false;
         int64_t divisor = 0;
         tok n = clauses[i].divisor;
-        if (n.p && (!teal_parse_i64(n.p, n.n, &divisor) || divisor <= 0))
+        if (n.p && (!auk_parse_i64(n.p, n.n, &divisor) || divisor <= 0))
             return fail(p, n, "divisor must be a positive BIGINT");
         if (i == 0) {
             s->group_field = id;
@@ -557,7 +557,7 @@ static bool bind_group(parser *p, const query *q, teal_statement *s) {
     return true;
 }
 
-static bool bind_top(parser *p, const query *q, teal_statement *s) {
+static bool bind_top(parser *p, const query *q, auk_statement *s) {
     if (q->field_count != 2 || s->projection[0] != EVENT_ID || s->projection[1] != EVENT_AMOUNT)
         return fail(p, q->fields[0].name, "expected event_id, amount");
     field_id id;
@@ -568,32 +568,32 @@ static bool bind_top(parser *p, const query *q, teal_statement *s) {
         if (id != EVENT_ID) return fail(p, q->tie.name, "expected event_id as tie breaker");
     }
     s->tie_descending = q->tie_descending;
-    s->tie_nulls_first = q->tie_descending && p->dialect == TEAL_POSTGRES_18;
+    s->tie_nulls_first = q->tie_descending && p->dialect == AUK_POSTGRES_18;
     if (q->limit.kind == '?') {
         ++s->parameters;
         s->limit_parameter = true;
-    } else if (!teal_parse_i64(q->limit.p, q->limit.n, &s->limit) || s->limit < 0) {
+    } else if (!auk_parse_i64(q->limit.p, q->limit.n, &s->limit) || s->limit < 0) {
         return fail(p, q->limit, "LIMIT must be a nonnegative BIGINT");
     }
     return true;
 }
 
-static teal_type field_type(const teal_statement *s, field_id id) {
+static auk_type field_type(const auk_statement *s, field_id id) {
     if (id == EVENT_AMOUNT) return s->plan.table->amount_type;
     if (id == LOOKUP_AMOUNT) return s->lookup->amount_type;
-    return TEAL_BIGINT;
+    return AUK_BIGINT;
 }
 
-static bool literal_value(parser *p, teal_statement *s, teal_node *n, tok t) {
+static bool literal_value(parser *p, auk_statement *s, auk_node *n, tok t) {
     size_t length = t.n - 2;
     const char *data = t.p + 1;
     if (n->op != EX_TEXT) {
-        teal_type type = n->op == EX_DATE ? TEAL_DATE : TEAL_TIMESTAMP;
-        if (teal_parse_temporal(type, data, length, &n->integer) != TEAL_OK)
+        auk_type type = n->op == EX_DATE ? AUK_DATE : AUK_TIMESTAMP;
+        if (auk_parse_temporal(type, data, length, &n->integer) != AUK_OK)
             return fail(p, t, "invalid calendar literal");
         return true;
     }
-    if (length > 2 * TEAL_MAX_TEXT) return fail(p, t, "text literal too long");
+    if (length > 2 * AUK_MAX_TEXT) return fail(p, t, "text literal too long");
     char *copy = malloc(length + 1);
     if (!copy) {
         p->memory_failure = true;
@@ -604,17 +604,17 @@ static bool literal_value(parser *p, teal_statement *s, teal_node *n, tok t) {
         copy[used++] = data[j];
         if (data[j] == 39) ++j;
     }
-    teal_status rc =
-        teal_valid_text(copy, used) ? teal_save_text(&s->texts, copy, used, SIZE_MAX, &n->integer) : TEAL_INVALID;
+    auk_status rc =
+        auk_valid_text(copy, used) ? auk_save_text(&s->texts, copy, used, SIZE_MAX, &n->integer) : AUK_INVALID;
     free(copy);
-    if (rc == TEAL_NO_MEMORY) {
+    if (rc == AUK_NO_MEMORY) {
         p->memory_failure = true;
         return false;
     }
-    return rc == TEAL_OK || fail(p, t, "invalid UTF-8 or oversized literal");
+    return rc == AUK_OK || fail(p, t, "invalid UTF-8 or oversized literal");
 }
 
-static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal_statement *s) {
+static bool bind_query(parser *p, const query *q, const auk_table *lookup, auk_statement *s) {
     if (!word(q->table, "events")) return fail(p, q->table, "expected table events");
     if (q->lookup.p) {
         if (!word(q->lookup, "lookup")) return fail(p, q->lookup, "expected table lookup");
@@ -638,33 +638,33 @@ static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal
     for (size_t i = 0; i < q->aggregate_count + (q->comparison != CMP_NONE); ++i) {
         bool predicate = i == q->aggregate_count;
         aggregate_expr a = predicate ? q->having : q->aggregates[i];
-        if (predicate && a.aggregate == TEAL_AVG_AMOUNT)
+        if (predicate && a.aggregate == AUK_AVG_AMOUNT)
             return fail(p, a.argument.name, "HAVING requires a BIGINT aggregate");
         if (predicate) s->having = a.aggregate;
         else s->aggregates[i] = a.aggregate;
-        s->aggregate_mask |= TEAL_AGG_BIT(a.aggregate);
-        if (a.aggregate == TEAL_COUNT_ALL) continue;
+        s->aggregate_mask |= AUK_AGG_BIT(a.aggregate);
+        if (a.aggregate == AUK_COUNT_ALL) continue;
         field_id id;
         if (!resolve(p, q, a.argument, &id)) return false;
         if (!s->lookup && id != EVENT_AMOUNT) return fail(p, a.argument.name, "expected aggregate column amount");
-        teal_type type = field_type(s, id);
-        if (a.aggregate == TEAL_SUM_DOUBLE && type != TEAL_DOUBLE)
+        auk_type type = field_type(s, id);
+        if (a.aggregate == AUK_SUM_DOUBLE && type != AUK_DOUBLE)
             return fail(p, a.argument.name, "BIGINT sums require an explicit cast");
-        if (a.aggregate == TEAL_SUM_AMOUNT && type != TEAL_BIGINT)
+        if (a.aggregate == AUK_SUM_AMOUNT && type != AUK_BIGINT)
             return fail(p, a.argument.name, "casted sum requires a BIGINT argument");
-        if (a.aggregate == TEAL_AVG_AMOUNT && type >= TEAL_BOOLEAN)
+        if (a.aggregate == AUK_AVG_AMOUNT && type >= AUK_BOOLEAN)
             return fail(p, a.argument.name, "AVG requires a numeric argument");
-        if (p->dialect == TEAL_POSTGRES_18 && type == TEAL_BIGINT && a.aggregate == TEAL_AVG_AMOUNT)
+        if (p->dialect == AUK_POSTGRES_18 && type == AUK_BIGINT && a.aggregate == AUK_AVG_AMOUNT)
             return fail(p, a.argument.name, "PostgreSQL AVG(BIGINT) requires unsupported NUMERIC");
-        if (p->dialect == TEAL_POSTGRES_18 && type == TEAL_BOOLEAN &&
-            (a.aggregate == TEAL_MIN_AMOUNT || a.aggregate == TEAL_MAX_AMOUNT))
+        if (p->dialect == AUK_POSTGRES_18 && type == AUK_BOOLEAN &&
+            (a.aggregate == AUK_MIN_AMOUNT || a.aggregate == AUK_MAX_AMOUNT))
             return fail(p, a.argument.name, "PostgreSQL MIN and MAX do not accept BOOLEAN");
-        if (predicate && type != TEAL_BIGINT && a.aggregate != TEAL_COUNT_AMOUNT)
+        if (predicate && type != AUK_BIGINT && a.aggregate != AUK_COUNT_AMOUNT)
             return fail(p, a.argument.name, "HAVING requires a BIGINT aggregate");
-        if (type == TEAL_DOUBLE && (a.aggregate == TEAL_AVG_AMOUNT || a.aggregate == TEAL_SUM_DOUBLE))
-            s->aggregate_mask |= TEAL_FLOATING_SUM;
-        if (type == TEAL_TEXT && (a.aggregate == TEAL_MIN_AMOUNT || a.aggregate == TEAL_MAX_AMOUNT))
-            s->aggregate_mask |= TEAL_TEXT_EXTREMA;
+        if (type == AUK_DOUBLE && (a.aggregate == AUK_AVG_AMOUNT || a.aggregate == AUK_SUM_DOUBLE))
+            s->aggregate_mask |= AUK_FLOATING_SUM;
+        if (type == AUK_TEXT && (a.aggregate == AUK_MIN_AMOUNT || a.aggregate == AUK_MAX_AMOUNT))
+            s->aggregate_mask |= AUK_TEXT_EXTREMA;
         if (have_field && id != s->aggregate_field)
             return fail(p, a.argument.name, "aggregates must reference the same column");
         have_field = true;
@@ -675,16 +675,16 @@ static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal
         if (q->threshold.kind == '?') {
             ++s->parameters;
             s->threshold_parameter = true;
-        } else if (!teal_parse_i64(q->threshold.p, q->threshold.n, &s->threshold)) {
+        } else if (!auk_parse_i64(q->threshold.p, q->threshold.n, &s->threshold)) {
             return fail(p, q->threshold, "HAVING threshold outside BIGINT range");
         }
     }
     s->descending = q->descending;
-    s->nulls_first = q->explicit_nulls ? q->nulls_first : q->descending && p->dialect == TEAL_POSTGRES_18;
+    s->nulls_first = q->explicit_nulls ? q->nulls_first : q->descending && p->dialect == AUK_POSTGRES_18;
     if (q->kind == PROJECT || q->predicate) {
         expr_tree *tree = p->tree;
         for (size_t i = 1; i <= tree->used; ++i) {
-            teal_node *n = &tree->nodes[i];
+            auk_node *n = &tree->nodes[i];
             if (n->op == EX_FIELD) {
                 field_id column;
                 if (!resolve(p, q, tree->fields[i], &column)) return false;
@@ -694,10 +694,10 @@ static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal
             if ((n->op == EX_TEXT || n->op == EX_DATE || n->op == EX_TIMESTAMP) &&
                 !literal_value(p, s, n, tree->locations[i]))
                 return false;
-            if (!teal_infer(tree->nodes, i, p->dialect))
+            if (!auk_infer(tree->nodes, i, p->dialect))
                 return fail(p, tree->locations[i], "incompatible expression types");
         }
-        if (q->predicate && tree->nodes[q->predicate].type != TEAL_BOOLEAN &&
+        if (q->predicate && tree->nodes[q->predicate].type != AUK_BOOLEAN &&
             tree->nodes[q->predicate].op != EX_NULL)
             return fail(p, tree->locations[q->predicate], "WHERE requires BOOLEAN");
     }
@@ -707,7 +707,7 @@ static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal
     }
     if (q->kind == GROUPED) {
         if (!bind_group(p, q, s)) return false;
-        if (s->divisor && field_type(s, s->group_field) != TEAL_BIGINT)
+        if (s->divisor && field_type(s, s->group_field) != AUK_BIGINT)
             return fail(p, q->projection.divisor, "remainder requires a BIGINT key");
         return true;
     }
@@ -718,89 +718,89 @@ static bool bind_query(parser *p, const query *q, const teal_table *lookup, teal
     return q->kind != TOP_K || bind_top(p, q, s);
 }
 
-static void result_types(teal_statement *s, const query *q, const expr_tree *tree) {
+static void result_types(auk_statement *s, const query *q, const expr_tree *tree) {
     if (s->kind == TOP_K) s->types[1] = s->plan.table->amount_type;
     if (s->kind == GROUPED) s->types[0] = field_type(s, s->group_field);
     for (size_t i = 0; i < s->projection_count; ++i) {
         s->types[i] = s->kind == PROJECT ? tree->nodes[q->roots[i]].type : field_type(s, s->projection[i]);
     }
     for (size_t i = 0; i < s->aggregate_count; ++i) {
-        teal_aggregate op = s->aggregates[i];
-        teal_type type = TEAL_BIGINT;
-        if (op == TEAL_AVG_AMOUNT || op == TEAL_SUM_DOUBLE) type = TEAL_DOUBLE;
-        if (op == TEAL_MIN_AMOUNT || op == TEAL_MAX_AMOUNT) type = field_type(s, s->aggregate_field);
+        auk_aggregate op = s->aggregates[i];
+        auk_type type = AUK_BIGINT;
+        if (op == AUK_AVG_AMOUNT || op == AUK_SUM_DOUBLE) type = AUK_DOUBLE;
+        if (op == AUK_MIN_AMOUNT || op == AUK_MAX_AMOUNT) type = field_type(s, s->aggregate_field);
         s->types[i + (s->kind == GROUPED)] = type;
     }
 }
 
-teal_status teal_prepare_ex(const teal_table *events, const teal_table *lookup, teal_dialect dialect,
-                            const char *sql, size_t length, teal_statement **out, teal_error *error) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+auk_status auk_prepare_ex(const auk_table *events, const auk_table *lookup, auk_dialect dialect,
+                            const char *sql, size_t length, auk_statement **out, auk_error *error) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
     if (!events || events->disk || !sql ||
-        (dialect != TEAL_NATIVE && dialect != TEAL_DUCKDB_2 && dialect != TEAL_POSTGRES_18))
-        return TEAL_INVALID;
+        (dialect != AUK_NATIVE && dialect != AUK_DUCKDB_2 && dialect != AUK_POSTGRES_18))
+        return AUK_INVALID;
     expr_tree tree;
     tree.used = 0;
-    tree.nodes[0] = (teal_node){.op = EX_NULL};
+    tree.nodes[0] = (auk_node){.op = EX_NULL};
     parser p = {.sql = sql, .cursor = sql, .end = sql + length, .error = error, .dialect = dialect, .tree = &tree};
     query q = {0};
-    if (!parse_query(&p, &q)) return TEAL_SYNTAX;
+    if (!parse_query(&p, &q)) return AUK_SYNTAX;
 
     /* The bounded parse tree tells us the final statement size. Keep the
      * optional expression and its nodes in the same owned allocation. */
-    _Static_assert(_Alignof(teal_statement) >= _Alignof(struct teal_expression), "expression alignment");
-    size_t bytes = (tree.used + 1) * sizeof(teal_node);
-    size_t extra = q.kind == PROJECT || q.predicate ? sizeof(struct teal_expression) + bytes : 0;
-    teal_statement *s = calloc(1, sizeof(*s) + extra);
-    if (!s) return TEAL_NO_MEMORY;
+    _Static_assert(_Alignof(auk_statement) >= _Alignof(struct auk_expression), "expression alignment");
+    size_t bytes = (tree.used + 1) * sizeof(auk_node);
+    size_t extra = q.kind == PROJECT || q.predicate ? sizeof(struct auk_expression) + bytes : 0;
+    auk_statement *s = calloc(1, sizeof(*s) + extra);
+    if (!s) return AUK_NO_MEMORY;
     s->plan.table = events;
     if (!bind_query(&p, &q, lookup, s)) {
-        teal_release(s);
-        return p.memory_failure ? TEAL_NO_MEMORY : TEAL_BINDING;
+        auk_release(s);
+        return p.memory_failure ? AUK_NO_MEMORY : AUK_BINDING;
     }
     result_types(s, &q, &tree);
-    if (q.kind == SCALAR && s->types[0] == TEAL_BIGINT) {
-        teal_status rc = teal_prepare_range(events, s->aggregates[0], &s->plan);
+    if (q.kind == SCALAR && s->types[0] == AUK_BIGINT) {
+        auk_status rc = auk_prepare_range(events, s->aggregates[0], &s->plan);
         if (rc) {
-            teal_release(s);
+            auk_release(s);
             return rc;
         }
     }
     if (extra) {
-        s->expr = (struct teal_expression *)(s + 1);
+        s->expr = (struct auk_expression *)(s + 1);
         memcpy(s->expr->nodes, tree.nodes, bytes);
         memcpy(s->expr->columns, q.roots, sizeof(q.roots));
         s->expr->predicate = q.predicate;
     }
     *out = s;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status teal_prepare(const teal_table *table, const char *sql, size_t length, teal_statement **out,
-                         teal_error *error) {
-    return teal_prepare_ex(table, NULL, TEAL_NATIVE, sql, length, out, error);
+auk_status auk_prepare(const auk_table *table, const char *sql, size_t length, auk_statement **out,
+                         auk_error *error) {
+    return auk_prepare_ex(table, NULL, AUK_NATIVE, sql, length, out, error);
 }
 
-teal_status teal_execute(const teal_statement *statement, const int64_t *values, size_t count, bool prune,
-                         teal_result *out) {
+auk_status auk_execute(const auk_statement *statement, const int64_t *values, size_t count, bool prune,
+                         auk_result *out) {
     if (!statement || statement->kind != SCALAR || statement->aggregate_count != 1 ||
-        statement->types[0] != TEAL_BIGINT || !out)
-        return TEAL_INVALID;
-    if (count != statement->parameters) return TEAL_ARGUMENT_COUNT;
-    if (count && !values) return TEAL_INVALID;
+        statement->types[0] != AUK_BIGINT || !out)
+        return AUK_INVALID;
+    if (count != statement->parameters) return AUK_ARGUMENT_COUNT;
+    if (count && !values) return AUK_INVALID;
     const int64_t *bounds = count ? values : statement->bounds;
-    if (!statement->expr) return teal_scalar(&statement->plan, statement->filtered, bounds, prune, out);
-    teal_total total = {0};
-    teal_result r = {0};
-    teal_status rc = teal_expression_total(statement, statement->plan.table, bounds, prune, &total, &r);
-    if (rc == TEAL_OK) rc = teal_final_value(&total, statement->aggregates[0], &r.value, &r.is_null);
-    if (rc == TEAL_OK) *out = r;
+    if (!statement->expr) return auk_scalar(&statement->plan, statement->filtered, bounds, prune, out);
+    auk_total total = {0};
+    auk_result r = {0};
+    auk_status rc = auk_expression_total(statement, statement->plan.table, bounds, prune, &total, &r);
+    if (rc == AUK_OK) rc = auk_final_value(&total, statement->aggregates[0], &r.value, &r.is_null);
+    if (rc == AUK_OK) *out = r;
     return rc;
 }
 
-void teal_release(teal_statement *statement) {
-    if (statement) teal_free_texts(statement->texts);
+void auk_release(auk_statement *statement) {
+    if (statement) auk_free_texts(statement->texts);
     free(statement);
 }

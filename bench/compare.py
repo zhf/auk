@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 HEADER = "engine,trial,layout,query,readers,checks,p50_us,p95_us,p99_us,qps"
-ENGINES = ("teal", "duckdb", "duckdb-default")
+ENGINES = ("auk", "duckdb", "duckdb-default")
 METRICS = ("p50_us", "p95_us", "p99_us", "qps")
 
 
@@ -88,7 +88,7 @@ def main():
             start = (trial - 1) % len(ENGINES)
             for engine in ENGINES[start:] + ENGINES[:start]:
                 print(f"Trial {trial}/{args.trials} {engine}", file=sys.stderr)
-                if engine == "teal":
+                if engine == "auk":
                     cmd = [str(args.out / "readers"), str(args.samples), str(trial)]
                 else:
                     cmd = [sys.executable, __file__, "--out", str(args.out), "--duckdb-trial",

@@ -1,7 +1,7 @@
 /* Single-reader smoke test. Replay the same workload through the kernel or
  * prepared SQL API. Both exclude table setup. Time preparation separately. */
 #define _POSIX_C_SOURCE 200809L
-#include "teal.h"
+#include "auk.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -26,39 +26,39 @@ static int64_t prefix(int64_t end) {
     return (end / 1009) * 1009 * 1010 / 2 + r * (r + 1) / 2;
 }
 
-static void check(teal_status status) {
-    if (status != TEAL_OK) {
-        fprintf(stderr, "range benchmark failed: %s\n", teal_status_string(status));
+static void check(auk_status status) {
+    if (status != AUK_OK) {
+        fprintf(stderr, "range benchmark failed: %s\n", auk_status_string(status));
         exit(EXIT_FAILURE);
     }
 }
 
-static teal_statement *prepare(const teal_table *table) {
+static auk_statement *prepare(const auk_table *table) {
     static const char sql[] = "SELECT CAST(SUM(amount) AS BIGINT) FROM events "
                               "WHERE event_id >= ? AND event_id < ?";
-    teal_statement *s = NULL;
-    check(teal_prepare(table, sql, sizeof(sql) - 1, &s, NULL));
+    auk_statement *s = NULL;
+    check(auk_prepare(table, sql, sizeof(sql) - 1, &s, NULL));
     return s;
 }
 
-static void measure_prepare(const teal_table *table, const char *layout) {
+static void measure_prepare(const auk_table *table, const char *layout) {
     enum { PREP_WARMUPS = 1000, PREP_CHECKS = 10000 };
-    for (int i = 0; i < PREP_WARMUPS; ++i) teal_release(prepare(table));
+    for (int i = 0; i < PREP_WARMUPS; ++i) auk_release(prepare(table));
     uint64_t start = monotonic_ns();
-    for (int i = 0; i < PREP_CHECKS; ++i) teal_release(prepare(table));
+    for (int i = 0; i < PREP_CHECKS; ++i) auk_release(prepare(table));
     uint64_t end = monotonic_ns();
     if (end <= start) {
         fputs("Invalid interval from monotonic clock\n", stderr);
         exit(EXIT_FAILURE);
     }
     printf("prepare_release,%s,%d,%u,,,%d,0,0,%" PRIu64 ",%.2f\n",
-           layout, ROWS, TEAL_DEFAULT_BLOCK_ROWS, PREP_CHECKS,
+           layout, ROWS, AUK_DEFAULT_BLOCK_ROWS, PREP_CHECKS,
            end - start, PREP_CHECKS * 1e9 / (double)(end - start));
 }
 
-static void measure(const teal_range_plan *plan, const teal_statement *statement,
+static void measure(const auk_range_plan *plan, const auk_statement *statement,
                     const char *layout, bool prune) {
-    teal_result results[WARMUPS + CHECKS];
+    auk_result results[WARMUPS + CHECKS];
     int64_t bounds[WARMUPS + CHECKS];
     uint32_t seed = 379u + 8651u;
     for (size_t i = 0; i < WARMUPS + CHECKS; i++) {
@@ -70,9 +70,9 @@ static void measure(const teal_range_plan *plan, const teal_statement *statement
         if (i == WARMUPS) start = monotonic_ns();
         if (statement) {
             int64_t values[] = {bounds[i], bounds[i] + WIDTH};
-            check(teal_execute(statement, values, 2, prune, &results[i]));
+            check(auk_execute(statement, values, 2, prune, &results[i]));
         } else {
-            check(teal_execute_range(plan, bounds[i], bounds[i] + WIDTH, prune, &results[i]));
+            check(auk_execute_range(plan, bounds[i], bounds[i] + WIDTH, prune, &results[i]));
         }
     }
     uint64_t end = monotonic_ns();
@@ -82,7 +82,7 @@ static void measure(const teal_range_plan *plan, const teal_statement *statement
     }
     size_t scanned = 0, skipped = 0;
     for (size_t i = 0; i < WARMUPS + CHECKS; i++) {
-        const teal_result *r = &results[i];
+        const auk_result *r = &results[i];
         int64_t expected = prefix(bounds[i] + WIDTH) - prefix(bounds[i]);
         if (r->is_null || r->value != expected || r->rows_matched != WIDTH ||
             r->rows_scanned > ROWS || r->blocks_skipped > r->blocks_total ||
@@ -98,7 +98,7 @@ static void measure(const teal_range_plan *plan, const teal_statement *statement
     }
     if (statement) fputs("execute,", stdout);
     printf("%s,%d,%u,%d,%d,%d,%zu,%zu,%" PRIu64 ",%.2f\n",
-           layout, ROWS, TEAL_DEFAULT_BLOCK_ROWS, WIDTH, (int)prune, CHECKS,
+           layout, ROWS, AUK_DEFAULT_BLOCK_ROWS, WIDTH, (int)prune, CHECKS,
            scanned, skipped, end - start, CHECKS * 1e9 / (double)(end - start));
 }
 
@@ -125,22 +125,22 @@ int main(int argc, char **argv) {
             ids[i] = (i * multiplier) % ROWS;
             amounts[i] = ids[i] % 1009 + 1;
         }
-        teal_table *table = NULL;
-        check(teal_table_create((teal_column){ids, NULL}, (teal_column){amounts, NULL},
-                                ROWS, TEAL_DEFAULT_BLOCK_ROWS, &table));
+        auk_table *table = NULL;
+        check(auk_table_create((auk_column){ids, NULL}, (auk_column){amounts, NULL},
+                                ROWS, AUK_DEFAULT_BLOCK_ROWS, &table));
         if (sql) {
             measure_prepare(table, layout);
-            teal_statement *statement = prepare(table);
+            auk_statement *statement = prepare(table);
             measure(NULL, statement, layout, false);
             measure(NULL, statement, layout, true);
-            teal_release(statement);
+            auk_release(statement);
         } else {
-            teal_range_plan plan;
-            check(teal_prepare_range(table, TEAL_SUM_AMOUNT, &plan));
+            auk_range_plan plan;
+            check(auk_prepare_range(table, AUK_SUM_AMOUNT, &plan));
             measure(&plan, NULL, layout, false);
             measure(&plan, NULL, layout, true);
         }
-        teal_table_destroy(table);
+        auk_table_destroy(table);
     }
     free(ids);
     free(amounts);

@@ -1,4 +1,4 @@
-"""Time Python and Node.js row conversion separately from Teal execution."""
+"""Time Python and Node.js row conversion separately from Auk execution."""
 
 import csv
 import json
@@ -14,9 +14,9 @@ SQL = (
 
 
 def python():
-    import tealdb
+    import aukdb
 
-    with tealdb.connect() as c, c.prepare(SQL) as s:
+    with aukdb.connect() as c, c.prepare(SQL) as s:
         for trial in range(11):
             start = time.perf_counter_ns()
             cur = s.execute()
@@ -32,7 +32,7 @@ def python():
 
 
 NODE = """
-const {connect} = require('tealdb');
+const {connect} = require('aukdb');
 (async () => {
   const c = await connect();
   const s = await c.prepare(process.argv[1]);

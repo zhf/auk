@@ -37,8 +37,8 @@ DC_INC := -I$(DC_DIR)
 DC_HEADERS := $(HEADERS) $(wildcard $(DC_DIR)/*.h $(DC_DIR)/*/*.h)
 
 .PHONY: all runtime doctor bootstrap headers package help clean
-all: $(OUT)/teal
-runtime: $(OUT)/teal-runtime
+all: $(OUT)/auk
+runtime: $(OUT)/auk-runtime
 bootstrap:
 	@sh tools/bootstrap.sh
 
@@ -57,7 +57,7 @@ API_BENCH := duckdb batch numeric text order analytics
 CORE_BINS := $(addsuffix -test,$(CORE_TESTS))
 API_BINS := $(addprefix duckdb-,$(API_TESTS))
 BENCH_BINS := $(addprefix bench-,$(addsuffix -api,$(API_BENCH)))
-FT_PROGRAMS := teal teal-runtime $(CORE_BINS) storage-fault range-bench readers files storage-write \
+FT_PROGRAMS := auk auk-runtime $(CORE_BINS) storage-fault range-bench readers files storage-write \
                open-direct open-sql growth conformance-probe duckdb-example duckdb-appender \
                $(API_BINS) duckdb-lifetime $(BENCH_BINS) bench-appender-api text-memory \
                tpch-client session-test catalog-fault concurrent bench-transactions
@@ -70,10 +70,10 @@ $(FT_TARGETS): | $(OUT)
 $(HOST_TARGETS): | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -pthread $(DC_INC) -o $@ $^ -lm
 
-$(OUT)/teal: $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
-$(OUT)/teal-runtime: $(RUNTIME) src/cli/catalog_cli.c
-$(OUT)/teal-runtime: DEFINES := -DTEAL_RUNTIME
-$(OUT)/storage-fault $(OUT)/catalog-fault: DEFINES := -DTEAL_STORAGE_TEST
+$(OUT)/auk: $(ENGINE) $(STORAGE) $(CATALOG) $(COMPILER) $(APP)
+$(OUT)/auk-runtime: $(RUNTIME) src/cli/catalog_cli.c
+$(OUT)/auk-runtime: DEFINES := -DAUK_RUNTIME
+$(OUT)/storage-fault $(OUT)/catalog-fault: DEFINES := -DAUK_STORAGE_TEST
 $(OUT)/storage-fault: $(DISK) tests/storage_fault.c
 $(OUT)/catalog-fault: $(DC_SRC) tests/transactions/durability.c
 $(OUT)/concurrent: $(DC_SRC) tests/transactions/concurrent.c
@@ -100,7 +100,7 @@ $(OUT)/readers: $(SQL) bench/readers.c
 $(OUT)/files: $(ENGINE) bench/files.c
 $(OUT)/storage-write: $(DISK) bench/storage.c
 $(OUT)/open-direct: $(DISK) bench/open.c
-$(OUT)/open-direct: DEFINES := -DTEAL_DIRECT
+$(OUT)/open-direct: DEFINES := -DAUK_DIRECT
 $(OUT)/open-sql: $(DISK) src/range/sql.c src/range/expr.c bench/open.c
 $(OUT)/growth: $(DISK) bench/growth.c
 $(OUT)/text-memory: $(DC_SRC) bench/text_memory.c
@@ -124,35 +124,35 @@ set -e; for suite in range catalog external rows join; do $(OUT)/$$suite-$(1); d
 $(OUT)/sql-$(1) $(OUT)/sql-$(1).csv; $(OUT)/storage-$(1) $(OUT); \
 $(OUT)/stream-$(1) $(OUT)/stream$(if $(filter host,$(1)),-host).csv; \
 $(OUT)/typed-$(1) $(OUT)/typed$(if $(filter host,$(1)),-host).csv; \
-$(OUT)/schema-$(1) $(OUT)/schema-$(1).teal
+$(OUT)/schema-$(1) $(OUT)/schema-$(1).auk
 endef
 
-demo: $(OUT)/teal
+demo: $(OUT)/auk
 	@$< demo
 	@$< demo --no-prune
-size: $(OUT)/teal
+size: $(OUT)/auk
 	@wc -c $<
 fixtures:
 	@$(PYTHON) -B tests/sql_contract.py --self-test
-sql-contract: $(OUT)/teal catalog-contract
+sql-contract: $(OUT)/auk catalog-contract
 	@set -e; for suite in sql_contract cli_test rows_test m3_test stream_test expressions_test schema_test; do \
 	    $(PYTHON) -B tests/$$suite.py $<; done
-catalog-contract: $(OUT)/teal $(OUT)/teal-runtime
+catalog-contract: $(OUT)/auk $(OUT)/auk-runtime
 	@set -e; for suite in catalog_test compatibility_test analytics_test relations_test; do \
 	    $(PYTHON) -B tests/$$suite.py $^; done
-storage-contract: $(OUT)/teal $(OUT)/storage-fault
+storage-contract: $(OUT)/auk $(OUT)/storage-fault
 	@$(PYTHON) -B tests/storage_test.py $^
 
 headers: | $(OUT)
 	@"$(HOST_CXX)" -I include -std=c++17 -Wall -Wextra -Werror -fsyntax-only tests/public_headers.cc
-	@"$(HOST_CXX)" -I$(DC_DIR) -std=c++17 -Wall -Wextra -Werror -x c++ -fsyntax-only $(DC_DIR)/teal_duckdb.h
+	@"$(HOST_CXX)" -I$(DC_DIR) -std=c++17 -Wall -Wextra -Werror -x c++ -fsyntax-only $(DC_DIR)/auk_duckdb.h
 
 .PHONY: conformance-test conformance interchange profiles $(OUT)/catalog-api.so
 $(OUT)/catalog-api.so: $(RUNTIME) $(COMPILER) $(HEADERS) | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -pthread -fPIC -shared -o $@ $(filter %.c,$^) -lm
-interchange: $(OUT)/teal $(OUT)/catalog-api.so
+interchange: $(OUT)/auk $(OUT)/catalog-api.so
 	@$(BENCH_PYTHON) -B tests/interchange.py $^
-profiles: $(OUT)/teal
+profiles: $(OUT)/auk
 	@$(BENCH_PYTHON) -B tests/profiles.py $<
 conformance-test:
 	@$(PYTHON) -B tests/conformance/test_runner.py
@@ -166,14 +166,14 @@ conformance: conformance-test $(OUT)/conformance-probe
 # FTLC programs consume the adapter sources directly. A separate host compiler
 # produces conventional PIC objects for already compiled C and C++ clients.
 DC_OBJ := $(patsubst %.c,$(OUT)/compat/%.o,$(DC_SRC))
-DC_LIB := $(OUT)/compat/libteal_duckdb
+DC_LIB := $(OUT)/compat/libauk_duckdb
 ifeq ($(shell uname -s),Darwin)
 DC_SHARED := $(DC_LIB).dylib
 # Discard unreachable private engine functions while retaining the public C API.
-DC_LINK := -dynamiclib -Wl,-dead_strip -Wl,-install_name,@rpath/libteal_duckdb.dylib
+DC_LINK := -dynamiclib -Wl,-dead_strip -Wl,-install_name,@rpath/libauk_duckdb.dylib
 else
 DC_SHARED := $(DC_LIB).so
-DC_LINK := -shared -Wl,-soname,libteal_duckdb.so
+DC_LINK := -shared -Wl,-soname,libauk_duckdb.so
 endif
 
 $(OUT)/compat/%.o: %.c $(DC_HEADERS)
@@ -205,7 +205,7 @@ duckdb-reference: duckdb-compat
 .PHONY: duckdb-example duckdb-appender duckdb-api-test session-test durability-test transaction-stress
 duckdb-example duckdb-appender session-test: %: $(OUT)/%
 	@$<
-duckdb-api-test: $(OUT)/teal $(OUT)/duckdb-lifetime $(addprefix $(OUT)/,$(API_BINS)) session-test
+duckdb-api-test: $(OUT)/auk $(OUT)/duckdb-lifetime $(addprefix $(OUT)/,$(API_BINS)) session-test
 	@set -e; for suite in $(API_BINS); do $(OUT)/$$suite; done
 	@$(PYTHON) -B tests/duckdb_api/files.py $< $(OUT)/duckdb-lifetime
 durability-test: $(OUT)/catalog-fault
@@ -216,14 +216,14 @@ transaction-stress: $(OUT)/concurrent
 SAN_CC = "$(HOST_CC)" $(FLAGS) -O1 -g -fno-omit-frame-pointer -pthread $(DC_INC) \
          -fsanitize=address,undefined -fno-sanitize-recover=all
 .PHONY: import-sanitize transaction-sanitize
-import-sanitize: $(OUT)/teal
+import-sanitize: $(OUT)/auk
 	@$(SAN_CC) -o $(OUT)/import-san $(DC_SRC) tests/duckdb_api/lifetime.c -lm
 	@$(PYTHON) -B tests/duckdb_api/files.py $< $(OUT)/import-san
 
 transaction-sanitize: | $(OUT)
 	@$(SAN_CC) -o $(OUT)/session-san $(DC_SRC) tests/transactions/session.c -lm
 	@./$(OUT)/session-san
-	@$(SAN_CC) -DTEAL_STORAGE_TEST -o $(OUT)/catalog-fault-san $(DC_SRC) tests/transactions/durability.c -lm
+	@$(SAN_CC) -DAUK_STORAGE_TEST -o $(OUT)/catalog-fault-san $(DC_SRC) tests/transactions/durability.c -lm
 	@$(PYTHON) -B tests/transactions/durability.py ./$(OUT)/catalog-fault-san
 	@"$(HOST_CC)" $(FLAGS) -O1 -g -pthread $(DC_INC) -fsanitize=thread -o $(OUT)/concurrent-tsan $(DC_SRC) tests/transactions/concurrent.c -lm
 	@./$(OUT)/concurrent-tsan
@@ -251,15 +251,15 @@ compare: $(OUT)/readers
 	@HOST_CC="$(HOST_CC)" $(BENCH_PYTHON) -B bench/compare.py --out $(OUT)
 $(OUT)/measure: bench/measure.c | $(OUT)
 	@"$(HOST_CC)" $(FLAGS) -O2 -o $@ $<
-bench-stream: $(OUT)/teal $(OUT)/measure
+bench-stream: $(OUT)/auk $(OUT)/measure
 	@$(BENCH_PYTHON) -B bench/stream.py $< --meter $(OUT)/measure $(if $(BASELINE),--baseline "$(BASELINE)")
-bench-spill bench-disk-join bench-analytics: $(OUT)/teal $(OUT)/measure
+bench-spill bench-disk-join bench-analytics: $(OUT)/auk $(OUT)/measure
 	@$(PYTHON) -B bench/$(subst -,_,$(@:bench-%=%)).py $^
-bench-preview: $(OUT)/teal $(OUT)/teal-runtime $(OUT)/measure
+bench-preview: $(OUT)/auk $(OUT)/auk-runtime $(OUT)/measure
 	@$(PYTHON) -B bench/preview.py $^
 bench-transactions: $(OUT)/bench-transactions
 	@$<
-	@$(PYTHON) -c 'import tempfile,subprocess; d=tempfile.TemporaryDirectory(); subprocess.run(["$<", d.name+"/bench.tdb"], check=True); d.cleanup()'
+	@$(PYTHON) -c 'import tempfile,subprocess; d=tempfile.TemporaryDirectory(); subprocess.run(["$<", d.name+"/bench.aukdb"], check=True); d.cleanup()'
 
 API_CALLS ?= 200
 BATCH_CALLS ?= 20
@@ -278,7 +278,7 @@ calls.analytics = $(ANALYTICS_CALLS)
 calls.appender = $(APPENDER_CALLS)
 COMPARE_API = HOST_CC="$(HOST_CC)" $(BENCH_PYTHON) -B bench/compare_api.py $(OUT) $(DC_SHARED)
 $(addprefix $(OUT)/,$(BENCH_BINS) bench-appender-api): $(OUT)/bench-%-api: $(DC_SRC) bench/%_api.c
-$(addprefix $(OUT)/,$(BENCH_BINS) bench-appender-api): DEFINES = -DTEAL_API_CALLS=$(calls.$(patsubst bench-%-api,%,$(@F)))
+$(addprefix $(OUT)/,$(BENCH_BINS) bench-appender-api): DEFINES = -DAUK_API_CALLS=$(calls.$(patsubst bench-%-api,%,$(@F)))
 API_COMPARISONS := $(BENCH_BINS:bench-%=compare-%)
 .PHONY: $(BENCH_BINS) $(API_COMPARISONS) compare-suite compare-appender
 $(BENCH_BINS): %: $(OUT)/%
@@ -329,7 +329,7 @@ package:
 	@$(PYTHON) -B tools/package.py $(OUT)/release
 
 .PHONY: package-duckdb
-package-duckdb: duckdb-libs $(OUT)/teal
+package-duckdb: duckdb-libs $(OUT)/auk
 	@HOST_CC="$(HOST_CC)" $(PYTHON) -B tools/package_duckdb.py $(OUT) $(DC_SHARED)
 
 clean:

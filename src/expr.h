@@ -1,10 +1,10 @@
-#ifndef TEAL_EXPR_H
-#define TEAL_EXPR_H
+#ifndef AUK_EXPR_H
+#define AUK_EXPR_H
 
 #include "internal.h"
 
 /* One-based node numbers, children before parents. Zero means absent. */
-enum { TEAL_EXPR_MAX = 96, TEAL_EXPR_DEPTH = 32 };
+enum { AUK_EXPR_MAX = 96, AUK_EXPR_DEPTH = 32 };
 
 typedef enum {
     EX_TEXT,
@@ -38,44 +38,44 @@ typedef enum {
     EX_DOUBLE,
     EX_BOOLEAN,
     EX_BIGINT
-} teal_opcode;
+} auk_opcode;
 
 typedef struct {
     int64_t integer;
     double real;
-    teal_opcode op;
-    teal_type type;
+    auk_opcode op;
+    auk_type type;
     uint8_t a, b, c;
-} teal_node;
+} auk_node;
 
-struct teal_expression {
-    uint8_t columns[TEAL_MAX_COLUMNS];
+struct auk_expression {
+    uint8_t columns[AUK_MAX_COLUMNS];
     uint8_t predicate;
-    teal_node nodes[];
+    auk_node nodes[];
 };
 
 typedef struct {
     int64_t values[4];
     bool nulls[4];
-} teal_fields;
+} auk_fields;
 
-static inline teal_value teal_decode_slot(teal_type type, int64_t slot) {
-    teal_value value = {.type = type};
+static inline auk_value auk_decode_slot(auk_type type, int64_t slot) {
+    auk_value value = {.type = type};
     switch (type) {
-    case TEAL_DOUBLE: value.as.real = decode_double(slot); break;
-    case TEAL_BOOLEAN: value.as.boolean = slot != 0; break;
-    case TEAL_TEXT: value.as.text = slot_text(slot); break;
-    case TEAL_DATE: value.as.days = slot; break;
-    case TEAL_TIMESTAMP: value.as.micros = slot; break;
-    case TEAL_BIGINT: value.as.bigint = slot; break;
+    case AUK_DOUBLE: value.as.real = decode_double(slot); break;
+    case AUK_BOOLEAN: value.as.boolean = slot != 0; break;
+    case AUK_TEXT: value.as.text = slot_text(slot); break;
+    case AUK_DATE: value.as.days = slot; break;
+    case AUK_TIMESTAMP: value.as.micros = slot; break;
+    case AUK_BIGINT: value.as.bigint = slot; break;
     }
     return value;
 }
 
-bool teal_infer(teal_node *nodes, size_t i, teal_dialect dialect);
-teal_status teal_predicate(const teal_statement *s, const teal_fields *fields, bool *match);
-teal_status teal_project(const teal_statement *s, const teal_fields *fields, teal_row *out);
-teal_status teal_expression_total(const teal_statement *s, const teal_table *t, const int64_t *bounds, bool prune,
-                                  teal_total *total, teal_result *metrics);
+bool auk_infer(auk_node *nodes, size_t i, auk_dialect dialect);
+auk_status auk_predicate(const auk_statement *s, const auk_fields *fields, bool *match);
+auk_status auk_project(const auk_statement *s, const auk_fields *fields, auk_row *out);
+auk_status auk_expression_total(const auk_statement *s, const auk_table *t, const int64_t *bounds, bool prune,
+                                  auk_total *total, auk_result *metrics);
 
 #endif

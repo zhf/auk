@@ -3,7 +3,7 @@
 #include "fuse.h"
 #include <limits.h>
 
-static bool fixed_type(dtype t) { return integral(t) || t.id == TEAL_DECIMAL; }
+static bool fixed_type(dtype t) { return integral(t) || t.id == AUK_DECIMAL; }
 
 static uint16_t canonical(const uint16_t *reuse, unsigned id) { return reuse[id] ? reuse[id] : (uint16_t)id; }
 
@@ -25,7 +25,7 @@ bool dc_plan_fold(dc_fold *f, const batch_query *q, const uint16_t *ops, unsigne
         const ins *n = tests[j].test;
         dtype t = code[n->a].type;
         if (n->op < OP_EQ || n->op > OP_GE || tests[j].bound.is_null ||
-            (!fixed_type(t) && t.id != TEAL_DATE && t.id != TEAL_TIMESTAMP))
+            (!fixed_type(t) && t.id != AUK_DATE && t.id != AUK_TIMESTAMP))
             return false;
         if (!dc_interval(n->op, tests[j].bound.as.i, &f->tests[j].low, &f->tests[j].span)) return false;
         f->tests[j].column = (unsigned)code[n->a].val;
@@ -58,8 +58,8 @@ bool dc_plan_fold(dc_fold *f, const batch_query *q, const uint16_t *ops, unsigne
             op->factor_a = r_power(n->type.scale - code[n->a].type.scale);
             op->factor_b = r_power(n->type.scale - code[n->b].type.scale);
         }
-        op->limit = n->type.id == TEAL_DECIMAL   ? (uint64_t)r_power(n->type.precision) - 1
-                    : n->type.id == TEAL_INTEGER ? INT32_MAX
+        op->limit = n->type.id == AUK_DECIMAL   ? (uint64_t)r_power(n->type.precision) - 1
+                    : n->type.id == AUK_INTEGER ? INT32_MAX
                                                  : INT64_MAX;
     }
     return f->nsums != 0;
@@ -78,7 +78,7 @@ static bool safe_values(const dc_fold *f, const batch_query *q, const dc_block *
         unsigned id = op->id;
         const ins *n = q->program->code + id;
         if (op->op == OP_FIELD) {
-            const teal_block *r = &block->columns[n->val].index;
+            const auk_block *r = &block->columns[n->val].index;
             if (r->has_null || !r->has_key) return false;
             uint64_t a = magnitude(r->min), b = magnitude(r->max);
             bound[id] = a > b ? a : b;
@@ -173,7 +173,7 @@ unsigned dc_fold_block(const dc_fold *f, const batch_query *q, const dc_block *b
     unsigned span[2], slots = 1;
     if (!block->count) return 0;
     for (unsigned j = 0; j < s->ngroup; j++) {
-        const teal_block *r = &block->columns[s->groups[j]].index;
+        const auk_block *r = &block->columns[s->groups[j]].index;
         uint64_t delta = (uint64_t)r->max - (uint64_t)r->min;
         if (!r->has_key || r->has_null || delta >= DC_FOLD_GROUPS / slots) return 0;
         span[j] = (unsigned)delta + 1;

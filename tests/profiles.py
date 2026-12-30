@@ -59,22 +59,22 @@ def postgres():
     bindir = Path(run("pg_config", "--bindir").strip())
     if " 18." not in run(bindir / "postgres", "--version"):
         raise RuntimeError("PostgreSQL 18 is required")
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="teal-pg-") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="auk-pg-") as tmp:
         data = Path(tmp) / "db"
-        run(bindir / "initdb", "-D", data, "--no-locale", "-E", "UTF8", "-U", "teal",
+        run(bindir / "initdb", "-D", data, "--no-locale", "-E", "UTF8", "-U", "auk",
             "--auth-host=reject", "--auth-local=trust")
         control = [bindir / "pg_ctl", "-D", data, "-w"]
         run(*control, "-l", Path(tmp) / "server.log", "-o",
             f"-c listen_addresses='' -c unix_socket_directories={tmp}", "start")
         try:
-            cmd = [bindir / "psql", "-X", "-qAt", "-h", tmp, "-U", "teal", "-d", "postgres",
+            cmd = [bindir / "psql", "-X", "-qAt", "-h", tmp, "-U", "auk", "-d", "postgres",
                    "-F", ",", "-P", "null=NULL", "-v", "ON_ERROR_STOP=1"]
             yield cmd
         finally:
             run(*control, "-m", "immediate", "stop")
 
 
-def teal(sql, params, left, right=None, dialect="native", unordered=False, error=False, pushdown=False):
+def auk(sql, params, left, right=None, dialect="native", unordered=False, error=False, pushdown=False):
     args = [EXE, "--dialect", dialect, "query", "--input", str(left), "--sql", sql]
     if pushdown:
         args.append("--parquet-pushdown")
@@ -130,7 +130,7 @@ def check_profiles(db, pg, tmp):
             unordered = "JOIN" in sql and "ORDER BY" not in sql
             if unordered:
                 expected = sorted(expected.splitlines())
-            for actual in teal(sql, params, left, right if "JOIN" in sql else None, dialect, unordered):
+            for actual in auk(sql, params, left, right if "JOIN" in sql else None, dialect, unordered):
                 if expected != actual:
                     raise AssertionError((dialect, sql, expected, actual))
                 checked += 1
@@ -277,7 +277,7 @@ def check_errors(db, pg, tmp):
         if not proc.returncode or sqlstate not in proc.stderr:
             raise AssertionError((sql, sqlstate, proc.stderr))
         for dialect in ("duckdb", "postgres"):
-            for diagnostic in teal(sql, (), path, dialect=dialect, error=True):
+            for diagnostic in auk(sql, (), path, dialect=dialect, error=True):
                 if message not in diagnostic:
                     raise AssertionError((sql, diagnostic))
                 checked += 1
@@ -293,7 +293,7 @@ def check_writers(db, tmp):
         nonlocal checked
         expected = render(db.execute(query.replace("FROM events", "FROM read_parquet(?)"),
                                      [str(path)]).fetchall())
-        for actual in teal(query, (), path):
+        for actual in auk(query, (), path):
             if actual != expected:
                 raise AssertionError((actual[:100], expected[:100]))
             checked += 1
@@ -301,7 +301,7 @@ def check_writers(db, tmp):
         params = (7, 8015)
         expected = render(db.execute(filtered.replace("FROM events", "FROM read_parquet($3)"),
                                      [*params, str(path)]).fetchall())
-        for actual in teal(filtered, params, path, dialect="postgres", pushdown=True):
+        for actual in auk(filtered, params, path, dialect="postgres", pushdown=True):
             if actual != expected:
                 raise AssertionError((actual[:100], expected[:100]))
             checked += 1
@@ -328,7 +328,7 @@ def check_writers(db, tmp):
     compare()
     for dtype in (pa.uint64(), pa.timestamp("us"), pa.int32()):
         parquet.write_table(pa.table({"event_id": pa.array([1], type=dtype), "amount": [42]}), path)
-        list(teal(query, (), path, error=True))
+        list(auk(query, (), path, error=True))
         checked += 2
     # A first group outside the BIGINT range may cancel in the next. The
     # unfiltered query includes NULL IDs, while the range excludes them.
@@ -341,7 +341,7 @@ def check_writers(db, tmp):
                 "SELECT event_id,amount FROM events ORDER BY amount DESC,event_id LIMIT 4"):
         expected = render(db.execute(sql.replace("FROM events", "FROM read_parquet(?)"),
                                      [str(path)]).fetchall())
-        for actual in teal(sql, (), path, dialect="duckdb"):
+        for actual in auk(sql, (), path, dialect="duckdb"):
             if actual != expected:
                 raise AssertionError((sql, actual, expected))
             checked += 1
@@ -350,9 +350,9 @@ def check_writers(db, tmp):
     data[last.dictionary_page_offset + last.total_compressed_size - 1] ^= 1
     path.write_bytes(data)
     sql = "SELECT COUNT(*) FROM events WHERE event_id>=0 AND event_id<1"
-    list(teal(sql, (), path, error=True))
+    list(auk(sql, (), path, error=True))
     checked += 2
-    for actual in teal(sql, (), path, pushdown=True):
+    for actual in auk(sql, (), path, pushdown=True):
         if actual != b"3\n":
             raise AssertionError(actual)
         checked += 1

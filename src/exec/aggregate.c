@@ -3,18 +3,18 @@
 /* Trace a chain of inner equijoins through projections. A
  * consumer can drop or reorder columns, so comparing slot numbers from
  * two independently bound SELECTs would not establish equivalence. */
-static bool add_input(const teal_catalog *cat, const teal_program *p, unsigned ref, unsigned start,
+static bool add_input(const auk_catalog *cat, const auk_program *p, unsigned ref, unsigned start,
                       input_path *path) {
     if (!ref || ref >= R_SOURCE || path->count == R_TABLES) return false;
     const source *src = r_find(cat, p->refs[ref - 1].name);
     if (!src || src->kind != R_STORED) return false;
     for (unsigned j = 0; j < src->spec.schema.count; j++)
-        path->slots[start + j] = (uint16_t)(path->count * TEAL_FIELDS + j);
+        path->slots[start + j] = (uint16_t)(path->count * AUK_FIELDS + j);
     path->tables[path->count++] = src;
     return true;
 }
 
-bool r_input_path(const teal_catalog *cat, const teal_program *p, const stage *s, input_path *path) {
+bool r_input_path(const auk_catalog *cat, const auk_program *p, const stage *s, input_path *path) {
     const stage *chain[R_STAGES];
     unsigned depth = 0;
     for (;;) {
@@ -69,7 +69,7 @@ bool r_input_path(const teal_catalog *cat, const teal_program *p, const stage *s
     return true;
 }
 
-static bool equivalent(const teal_program *p, const input_path *a, unsigned i, const input_path *b, unsigned j) {
+static bool equivalent(const auk_program *p, const input_path *a, unsigned i, const input_path *b, unsigned j) {
     if (!i || !j) return i == j;
     const ins *x = p->code + i, *y = p->code + j;
     if (x->op != y->op || !r_same(x->type, y->type)) return false;
@@ -84,7 +84,7 @@ static bool equivalent(const teal_program *p, const input_path *a, unsigned i, c
 /* Called lazily when a scalar subquery is first evaluated. The view covers
  * every group before HAVING and LIMIT. Merge wide states, never finalized
  * SQL values: cancellation, all-NULL groups and AVG weights must survive. */
-bool r_share_totals(const teal_catalog *cat, const teal_program *p, const stage *outer, const group_view *view,
+bool r_share_totals(const auk_catalog *cat, const auk_program *p, const stage *outer, const group_view *view,
                     const stage *scalar, total *dst) {
     if (scalar->ngroup || scalar->having || scalar->limit || scalar->norder || scalar->hidden ||
         scalar->distinct || scalar->schema.count != 1 || p->options[scalar - p->steps].offset)

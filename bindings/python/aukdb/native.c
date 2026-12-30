@@ -3,8 +3,8 @@
 #include "bridge.h"
 #include <string.h>
 
-#define CAPSULE "tealdb.handle"
-static void release(PyObject *o) { tb_free(PyCapsule_GetPointer(o, CAPSULE)); }
+#define CAPSULE "aukdb.handle"
+static void release(PyObject *o) { auk_bridge_free(PyCapsule_GetPointer(o, CAPSULE)); }
 
 static char *copy(PyObject *value) {
     Py_ssize_t n;
@@ -24,23 +24,23 @@ static PyObject *request(PyObject *module, PyObject *args) {
     (void)module;
     PyObject *op, *handle, *text, *bindings;
     if (!PyArg_ParseTuple(args, "UOUO!:request", &op, &handle, &text, &PyTuple_Type, &bindings)) return NULL;
-    tb_request job = {0};
+    auk_bridge_request job = {0};
     if (handle != Py_None && !(job.parent = PyCapsule_GetPointer(handle, CAPSULE))) return NULL;
     job.count = (size_t)PyTuple_GET_SIZE(bindings);
-    if (job.count > TB_MAX_ARGS)
-        return PyErr_Format(PyExc_ValueError, "at most %u parameters", (unsigned)TB_MAX_ARGS);
+    if (job.count > AUK_BRIDGE_MAX_ARGS)
+        return PyErr_Format(PyExc_ValueError, "at most %u parameters", (unsigned)AUK_BRIDGE_MAX_ARGS);
     if (!(job.op = copy(op)) || !(job.text = copy(text))) goto fail;
     for (size_t i = 0; i < job.count; ++i) {
-        tb_argument *a = job.args + i;
+        auk_bridge_argument *a = job.args + i;
         PyObject *key, *value;
         int tag;
         if (!PyArg_ParseTuple(PyTuple_GET_ITEM(bindings, i), "UCU", &key, &tag, &value)) goto fail;
         if (!(a->name = copy(key)) || !(a->value = copy(value))) goto fail;
         a->tag = (char)tag;
     }
-    tb_handle *out;
-    Py_BEGIN_ALLOW_THREADS out = tb_run(&job);
-    Py_END_ALLOW_THREADS tb_clear(&job);
+    auk_bridge_handle *out;
+    Py_BEGIN_ALLOW_THREADS out = auk_bridge_run(&job);
+    Py_END_ALLOW_THREADS auk_bridge_clear(&job);
     if (job.error) {
         PyObject *info = Py_BuildValue("(is)", job.error, job.message);
         if (info) {
@@ -51,17 +51,17 @@ static PyObject *request(PyObject *module, PyObject *args) {
     }
     if (!out) Py_RETURN_NONE;
     PyObject *object = PyCapsule_New(out, CAPSULE, release);
-    if (!object) tb_free(out);
+    if (!object) auk_bridge_free(out);
     return object;
 fail:
-    tb_clear(&job);
+    auk_bridge_clear(&job);
     return NULL;
 }
 
 static duckdb_result *get_result(PyObject *capsule) {
-    tb_handle *h = PyCapsule_GetPointer(capsule, CAPSULE);
+    auk_bridge_handle *h = PyCapsule_GetPointer(capsule, CAPSULE);
     if (!h) return NULL;
-    if (h->kind != TB_RESULT) {
+    if (h->kind != AUK_BRIDGE_RESULT) {
         PyErr_SetString(PyExc_ValueError, "not an open result");
         return NULL;
     }
@@ -77,7 +77,7 @@ static PyObject *describe(PyObject *module, PyObject *capsule) {
     if (!desc) return NULL;
     for (idx_t j = 0; j < columns; ++j) {
         char buf[32];
-        const char *type = tb_type(r, j, buf);
+        const char *type = auk_bridge_type(r, j, buf);
         PyObject *pair = type ? Py_BuildValue("(ss)", duckdb_column_name(r, j), type) : PyErr_NoMemory();
         if (!pair) {
             Py_DECREF(desc);

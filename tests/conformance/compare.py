@@ -1,4 +1,4 @@
-"""Isolated Teal probe and typed comparisons for SQLLogicTest."""
+"""Isolated Auk probe and typed comparisons for SQLLogicTest."""
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone

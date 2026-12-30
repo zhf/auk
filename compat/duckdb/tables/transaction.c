@@ -5,9 +5,9 @@
  * catalog, where they cannot be dropped or modified. */
 struct dc_snapshot {
     dc_snapshot *next;
-    teal_catalog view;
+    auk_catalog view;
     struct {
-        char name[TEAL_NAME];
+        char name[AUK_NAME];
         uint64_t revision;
     } original[R_TABLES];
     int count, original_macros;
@@ -20,12 +20,12 @@ void dc_session_release(dc_connection *c) {
         free(c);
     }
 }
-teal_catalog *dc_view(dc_connection *c) { return c->snapshot ? &c->snapshot->view : c->db->catalog; }
+auk_catalog *dc_view(dc_connection *c) { return c->snapshot ? &c->snapshot->view : c->db->catalog; }
 
-teal_status dc_pin(dc_connection *c) {
-    if (c->state != DC_ACTIVE || c->snapshot) return TEAL_OK;
+auk_status dc_pin(dc_connection *c) {
+    if (c->state != DC_ACTIVE || c->snapshot) return AUK_OK;
     dc_snapshot *snap = calloc(1, sizeof(*snap));
-    if (!snap) return TEAL_NO_MEMORY;
+    if (!snap) return AUK_NO_MEMORY;
     snap->view = *c->db->catalog;
     snap->original_macros = snap->view.macro_count;
     for (int i = 0; i < snap->view.n; ++i) {
@@ -37,7 +37,7 @@ teal_status dc_pin(dc_connection *c) {
     }
     snap->next = c->db->snapshots;
     c->db->snapshots = c->snapshot = snap;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 void dc_rollback(dc_connection *c) {
@@ -61,7 +61,7 @@ static uint64_t original(const dc_snapshot *s, const char *name) {
     return 0;
 }
 
-static uint64_t current(const teal_catalog *catalog, const char *name) {
+static uint64_t current(const auk_catalog *catalog, const char *name) {
     const source *src = r_find(catalog, name);
     return !src ? 0 : src->store ? src->store->revision : UINT64_MAX;
 }
@@ -78,11 +78,11 @@ bool dc_conflict(dc_connection *c, const char *name, bool drop) {
     return false;
 }
 
-teal_status dc_writable(source *src) {
-    if (!src->store->shares) return TEAL_OK;
+auk_status dc_writable(source *src) {
+    if (!src->store->shares) return AUK_OK;
     column_store *copy = dc_empty_like(src->store);
-    if (!copy) return TEAL_NO_MEMORY;
-    teal_status rc = dc_copy_rows(copy, src->store);
+    if (!copy) return AUK_NO_MEMORY;
+    auk_status rc = dc_copy_rows(copy, src->store);
     if (rc) dc_free_columns(copy);
     else {
         dc_free_columns(src->store);
@@ -94,7 +94,7 @@ teal_status dc_writable(source *src) {
 static duckdb_error_type commit(dc_connection *c) {
     dc_snapshot *s = c->snapshot;
     if (!s || c->state == DC_ABORTED) return DUCKDB_ERROR_INVALID;
-    teal_catalog *live = c->db->catalog;
+    auk_catalog *live = c->db->catalog;
     int count = live->n;
     /* Validate the complete write set and capacity before changing any slot. */
     for (int i = 0; i < s->count; ++i) {
@@ -116,7 +116,7 @@ static duckdb_error_type commit(dc_connection *c) {
     if (macros && s->original_macros != live->macro_count) return DUCKDB_ERROR_TRANSACTION;
     /* Prepare a borrowed catalog. Until sync succeeds the current catalog
      * and the transaction each retain their original references. */
-    teal_catalog *next = malloc(sizeof(*next));
+    auk_catalog *next = malloc(sizeof(*next));
     if (!next) return DUCKDB_ERROR_OUT_OF_MEMORY;
     *next = *live;
     if (macros) {
@@ -141,7 +141,7 @@ static duckdb_error_type commit(dc_connection *c) {
         *slot = *src;
         changed = true;
     }
-    teal_status rc = changed && c->db->disk ? dc_disk_write(c->db, next) : TEAL_OK;
+    auk_status rc = changed && c->db->disk ? dc_disk_write(c->db, next) : AUK_OK;
     if (!rc && changed) {
         for (int i = 0; i < live->n; ++i) {
             source *old = live->entries + i;
@@ -160,7 +160,7 @@ static duckdb_error_type commit(dc_connection *c) {
 
 /* Durable autocommit uses the same publication path as explicit transactions.
  * A successful flush does not end the application's Appender lifetime. */
-teal_status dc_auto_begin(dc_connection *c, bool *automatic) {
+auk_status dc_auto_begin(dc_connection *c, bool *automatic) {
     *automatic = c->state == DC_IDLE && c->db->disk;
     if (*automatic) c->state = DC_ACTIVE;
     return dc_pin(c);
@@ -181,19 +181,19 @@ duckdb_state dc_control(dc_statement *s, duckdb_result *out) {
     if ((begin && c->state != DC_IDLE) || (finish && c->state == DC_IDLE) || (begin && c->disconnected))
         return dc_fail(out, DUCKDB_ERROR_TRANSACTION,
                        begin ? "cannot start a transaction" : "no transaction is active");
-    teal_status rc = dc_result(out, s, NULL, 0);
+    auk_status rc = dc_result(out, s, NULL, 0);
     if (rc) return dc_status(out, rc, NULL);
     if (s->command == DC_MACRO || s->command == DC_CHECKPOINT) {
-        teal_error e = {0};
+        auk_error e = {0};
         bool automatic = false;
-        if (c->db->options.read_only) rc = TEAL_READ_ONLY;
+        if (c->db->options.read_only) rc = AUK_READ_ONLY;
         else if (s->command == DC_CHECKPOINT) {
-            if (c->state != DC_IDLE) rc = TEAL_INVALID;
+            if (c->state != DC_IDLE) rc = AUK_INVALID;
             else if (c->db->disk) rc = dc_disk_write(c->db, c->db->catalog);
         } else {
             rc = dc_auto_begin(c, &automatic);
-            if (!rc) rc = teal_catalog_macro(dc_view(c), s->sql, &e);
-            if (dc_auto_end(c, automatic, rc != TEAL_OK)) rc = TEAL_IO;
+            if (!rc) rc = auk_catalog_macro(dc_view(c), s->sql, &e);
+            if (dc_auto_end(c, automatic, rc != AUK_OK)) rc = AUK_IO;
         }
         if (rc) {
             if (out) duckdb_destroy_result(out);

@@ -1,4 +1,4 @@
-"""Run the pinned, reviewed DuckDB subset against Teal's public catalog API."""
+"""Run the pinned, reviewed DuckDB subset against Auk's public catalog API."""
 import argparse
 from collections import Counter, defaultdict
 import json
@@ -60,7 +60,7 @@ def run_file(path, text, exe, profile):
     results, setup, macros = [], [], []
     dirty = True
     tables = {}
-    with connect() as db, TemporaryDirectory(prefix="teal-slt-") as directory:
+    with connect() as db, TemporaryDirectory(prefix="auk-slt-") as directory:
         for record in slt.parse(text):
             try:
                 answer = oracle(db, record)
@@ -145,7 +145,7 @@ def markdown(rows, setup, changes, profile):
     # Keep the table readable. Empty safety counters are shown in the text.
     cols = [k for k in cols if total[k] or k not in BLOCKING]
     lines = [
-        f"# Teal catalog conformance ({profile})",
+        f"# Auk catalog conformance ({profile})",
         "",
         f"[DuckDB {slt.VERSION}](https://github.com/duckdb/duckdb/tree/{slt.COMMIT}/test) "
         f"supplied {len(setup)} files with {len(rows)} checks and {sum(map(len, setup.values()))} "
@@ -203,7 +203,7 @@ def main():
         (opts.out / name).write_text(json.dumps(data, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
     (opts.out / "matrix.md").write_text(markdown(rows, setup, changes, opts.profile), encoding="utf-8")
     print(f"{opts.profile} vs DuckDB {slt.VERSION} | {len(sources)} files | {len(rows)} cases | "
-          f"{sum('modes' in row for row in rows) * len(MODES)} Teal executions")
+          f"{sum('modes' in row for row in rows) * len(MODES)} Auk executions")
     print(" ".join(f"{k}={v}" for k, v in sorted(report["summary"].items())))
     print(f"Details in {opts.out / 'matrix.md'} and {opts.out / 'results.json'}")
     if changes:

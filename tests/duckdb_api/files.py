@@ -7,9 +7,9 @@ import tempfile
 cli, client = (Path(s).resolve(strict=True) for s in sys.argv[1:])
 with tempfile.TemporaryDirectory() as d:
     folder = Path(d)
-    native = folder / "data.teal"
-    pack = folder / "data.tpack"
-    damaged = folder / "tail.teal"
+    native = folder / "data.auk"
+    pack = folder / "data.aukpack"
+    damaged = folder / "tail.auk"
     foreign = folder / "untouched.duckdb"
     subprocess.run([cli, "create", native, "--input", "examples/events.csv"], check=True)
     subprocess.run([cli, "pack", "--table", "events=examples/events.csv", "--output", pack], check=True)

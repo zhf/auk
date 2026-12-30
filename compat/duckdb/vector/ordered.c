@@ -78,7 +78,7 @@ static void *reduce_runs(void *state) {
     return NULL;
 }
 
-static teal_status emit_run(const batch_query *q, unsigned id, run_sum row) {
+static auk_status emit_run(const batch_query *q, unsigned id, run_sum row) {
     q->fields[q->step->groups[0]] = (cell){.as.i = row.key};
     q->totals[id] = (total){.count = row.count, .sum = row.sum};
     return q->project(q->context);
@@ -87,32 +87,32 @@ static teal_status emit_run(const batch_query *q, unsigned id, run_sum row) {
 /* ordered_key() has already proved ascending order and non-NULL keys.
  * The sum of at most INT64_MAX signed 64-bit terms fits a signed 128-bit
  * accumulator. Bound storage by worker count and fall back before output. */
-teal_status dc_run_sums(const batch_query *q, unsigned id, bool *handled) {
+auk_status dc_run_sums(const batch_query *q, unsigned id, bool *handled) {
     const ins *code = q->program->code, *agg = code + id, *test = code + q->step->having;
     const column_store *table = q->left;
     if (agg->op != OP_SUM || agg->val || agg->b || test->op < OP_EQ || test->op > OP_GE || test->a != id ||
         table->n < 65536 || table->n > INT64_MAX)
-        return TEAL_OK;
+        return AUK_OK;
     const ins *arg = code + agg->a, *bound = code + test->b;
-    if (arg->op != OP_FIELD || (!integral(arg->type) && arg->type.id != TEAL_DECIMAL) ||
-        (!integral(bound->type) && bound->type.id != TEAL_DECIMAL) ||
+    if (arg->op != OP_FIELD || (!integral(arg->type) && arg->type.id != AUK_DECIMAL) ||
+        (!integral(bound->type) && bound->type.id != AUK_DECIMAL) ||
         (bound->op != OP_LIT && bound->op != OP_PARAM))
-        return TEAL_OK;
+        return AUK_OK;
     cell x = bound->op == OP_PARAM ? q->args[bound->val] : (cell){.as.i = bound->val, .is_null = bound->missing};
-    if (x.is_null || bound->type.scale > arg->type.scale) return TEAL_OK;
+    if (x.is_null || bound->type.scale > arg->type.scale) return AUK_OK;
     __int128 threshold = (__int128)x.as.i * r_power(arg->type.scale - bound->type.scale);
-    __int128 limit = agg->type.id == TEAL_DECIMAL   ? r_power(agg->type.precision)
-                     : agg->type.id == TEAL_HUGEINT ? ((__int128)1 << 126)
+    __int128 limit = agg->type.id == AUK_DECIMAL   ? r_power(agg->type.precision)
+                     : agg->type.id == AUK_HUGEINT ? ((__int128)1 << 126)
                                                     : 0;
-    if (!limit) return TEAL_OK;
+    if (!limit) return AUK_OK;
     unsigned n = q->workers ? q->workers : 1;
     if (n > table->n / 32768) n = (unsigned)(table->n / 32768);
     size_t capacity = r_available(q->work) / (2 * n * sizeof(run_sum));
     if (capacity > 4096) capacity = 4096;
-    if (capacity < 2) return TEAL_OK;
+    if (capacity < 2) return AUK_OK;
     size_t bytes = capacity * n * sizeof(run_sum);
     run_sum *rows = r_reserve(q->work, bytes);
-    if (!rows) return TEAL_OK;
+    if (!rows) return AUK_OK;
     run_job jobs[R_WORKERS];
     for (unsigned i = 0; i < n; i++) {
         jobs[i] = (run_job){.table = table,
@@ -130,12 +130,12 @@ teal_status dc_run_sums(const batch_query *q, unsigned id, bool *handled) {
     for (unsigned j = 0; j < n; j++) {
         if (jobs[j].retry) {
             r_release(q->work, rows, bytes);
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
     bool active = false;
     run_sum carry = {0};
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     for (unsigned j = 0; j < n && !rc; j++) {
         for (size_t i = 0; i < jobs[j].used; i++) {
             run_sum row = jobs[j].rows[i];

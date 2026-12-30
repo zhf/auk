@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     src=root/"data.csv"
     plan=root/"report.plan"
-    data=root/"data.tpack"
+    data=root/"data.aukpack"
     expected=[0,0]
     with src.open("w") as f:
         print("id,department,units,paid",file=f)

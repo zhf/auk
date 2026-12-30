@@ -1,6 +1,6 @@
 #include "adapter.h"
 
-column_store *dc_new_store(dc_database *db, const teal_schema *schema) {
+column_store *dc_new_store(dc_database *db, const auk_schema *schema) {
     column_store *store = calloc(1, sizeof(*store));
     if (!store) return NULL;
     store->catalog = db->catalog;
@@ -16,7 +16,7 @@ static size_t indexed_keys(const column_store *t, int col) {
     return t->access[col] ? t->access[col]->distinct : 0;
 }
 
-teal_status dc_register_store(teal_catalog *catalog, const char *name, const teal_schema *schema,
+auk_status dc_register_store(auk_catalog *catalog, const char *name, const auk_schema *schema,
                               column_store *store) {
     source entry = {.kind = R_STORED,
                     .spec.schema = *schema,
@@ -48,15 +48,15 @@ typedef struct {
     column_store *table;
     dc_dictionary saved;
 } transfer;
-static teal_status copy_row(void *ctx, const cell *row) {
+static auk_status copy_row(void *ctx, const cell *row) {
     transfer *t = ctx;
     return dc_append(t->table, &t->saved, row);
 }
 
-teal_status dc_copy_rows(column_store *dest, const column_store *src) {
+auk_status dc_copy_rows(column_store *dest, const column_store *src) {
     transfer t = {dest, dest->dict};
     size_t before = dest->n;
-    teal_status rc = dc_scan(src, copy_row, &t, NULL);
+    auk_status rc = dc_scan(src, copy_row, &t, NULL);
     if (rc) dc_truncate(dest, before);
     dc_end_words(&dest->dict, &t.saved, dest->work, !rc);
     return rc;
@@ -90,17 +90,17 @@ static void drop_indexes(column_store *t) {
 }
 
 static dc_index *index_column(column_store *t, int j, size_t limit) {
-    teal_block range = {0};
+    auk_block range = {0};
     size_t blocks = 0;
     for (const dc_block *b = t->first; b; b = b->next) {
-        const teal_block *key = &b->columns[j].index;
+        const auk_block *key = &b->columns[j].index;
         if (key->has_null || !key->has_key) return NULL;
         index_key(&range, key->min);
         index_key(&range, key->max);
         blocks++;
     }
     uint64_t span = (uint64_t)range.max - (uint64_t)range.min;
-    if (span < 32 || span > 4 * t->n || blocks >= UINT32_MAX / TEAL_DEFAULT_BLOCK_ROWS) return NULL;
+    if (span < 32 || span > 4 * t->n || blocks >= UINT32_MAX / AUK_DEFAULT_BLOCK_ROWS) return NULL;
     size_t slots = (size_t)span + 1;
     size_t links = slots < t->n ? t->n : 0;
     size_t bytes = sizeof(dc_index) + blocks * sizeof(index_block) + (slots + links) * sizeof(uint32_t);
@@ -129,7 +129,7 @@ static dc_index *index_column(column_store *t, int j, size_t limit) {
                 r_release(t->work, idx, bytes);
                 return NULL;
             }
-            idx->heads[slot] = (uint32_t)(k * TEAL_DEFAULT_BLOCK_ROWS + i + 1);
+            idx->heads[slot] = (uint32_t)(k * AUK_DEFAULT_BLOCK_ROWS + i + 1);
         }
     }
     idx->distinct = (uint32_t)distinct;
@@ -154,8 +154,8 @@ void dc_index_columns(column_store *t) {
  * A column that needed promotion stays wide in subsequent blocks. */
 static bool narrow_column(const column_store *t, int j, bool bulk) {
     dtype type = t->types[j];
-    return type.id == TEAL_DATE || (bulk && !(t->wide & (UINT32_C(1) << j)) &&
-                                    (integral(type) || (type.id == TEAL_DECIMAL && !r_wide_decimal(type))));
+    return type.id == AUK_DATE || (bulk && !(t->wide & (UINT32_C(1) << j)) &&
+                                    (integral(type) || (type.id == AUK_DECIMAL && !r_wide_decimal(type))));
 }
 
 enum { STORE_FIXED, STORE_INTEGER_KEY, STORE_COEFFICIENT, STORE_CODE, STORE_SPAN };
@@ -167,17 +167,17 @@ static size_t stride(const column_store *table, int j, bool bulk) {
     return r_span(table->types[j]) ? sizeof(cell) : sizeof(int64_t);
 }
 
-static teal_status new_block(column_store *table, size_t available, bool bulk) {
-    /* Width and capacity are bounded by TEAL_FIELDS and TEAL_DEFAULT_BLOCK_ROWS. */
+static auk_status new_block(column_store *table, size_t available, bool bulk) {
+    /* Width and capacity are bounded by AUK_FIELDS and AUK_DEFAULT_BLOCK_ROWS. */
     size_t header = sizeof(dc_block) + table->width * sizeof(dc_column);
-    size_t widths[TEAL_FIELDS], per_row = 0, payload;
+    size_t widths[AUK_FIELDS], per_row = 0, payload;
     for (int j = 0; j < table->width; j++) {
         widths[j] = stride(table, j, bulk);
         per_row += widths[j];
     }
     /* Keep the range engine's normal block size for narrow inputs. Bound
      * unused capacity when a wide table receives only a few inserts. */
-    size_t capacity = TEAL_DEFAULT_BLOCK_ROWS, bytes;
+    size_t capacity = AUK_DEFAULT_BLOCK_ROWS, bytes;
     /* A bulk writer owns the whole unpublished input. Use fewer
      * larger blocks for wide loads to amortize headers and allocator
      * rounding. Incremental and constrained stores retain small blocks. */
@@ -196,9 +196,9 @@ static teal_status new_block(column_store *table, size_t available, bool bulk) {
         if (bytes <= available / 2 || capacity == 1) break;
         capacity /= 2;
     }
-    if (bytes > available) return TEAL_RESOURCE_LIMIT;
+    if (bytes > available) return AUK_RESOURCE_LIMIT;
     dc_block *b = calloc(1, bytes);
-    if (!b) return TEAL_NO_MEMORY;
+    if (!b) return AUK_NO_MEMORY;
     b->capacity = capacity;
     b->bulk = bulk;
     b->bytes = bytes;
@@ -209,7 +209,7 @@ static teal_status new_block(column_store *table, size_t available, bool bulk) {
         b->columns[j].kind = dc_coded(table, j)        ? STORE_CODE
                              : r_span(type)            ? STORE_SPAN
                              : integral(type)          ? STORE_INTEGER_KEY
-                             : type.id == TEAL_DECIMAL ? STORE_COEFFICIENT
+                             : type.id == AUK_DECIMAL ? STORE_COEFFICIENT
                                                        : STORE_FIXED;
         b->columns[j].data = data;
         b->columns[j].narrow = narrow_column(table, j, bulk);
@@ -225,10 +225,10 @@ static teal_status new_block(column_store *table, size_t available, bool bulk) {
     else table->first = b;
     table->last = b;
     table->work->used += bytes;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static void record_key(teal_block *index, int64_t value) {
+static void record_key(auk_block *index, int64_t value) {
     if (!index->has_key) index->ordered = true;
     else if (value < index->max) index->ordered = false;
     index_key(index, value);
@@ -236,21 +236,21 @@ static void record_key(teal_block *index, int64_t value) {
 
 /* Store high-cardinality text once, with four bytes of metadata per
  * value. Validity distinguishes empty strings from missing values. */
-static teal_status bulk_text(column_store *t, dc_block *b, dc_column *col, size_t i, cell v) {
+static auk_status bulk_text(column_store *t, dc_block *b, dc_column *col, size_t i, cell v) {
     uint32_t *ends = col->data;
     size_t start = i ? ends[i - 1] : 0;
-    if (v.length > UINT32_MAX - start) return TEAL_RESOURCE_LIMIT;
+    if (v.length > UINT32_MAX - start) return AUK_RESOURCE_LIMIT;
     size_t end = start + v.length;
     dc_pool *p = col->pool;
     if (!p || p->capacity < end) {
         workspace *w = t->work;
         size_t old = p ? sizeof(*p) + p->capacity : 0;
         size_t available = old + r_available(w);
-        if (available < sizeof(*p) + end) return TEAL_RESOURCE_LIMIT;
+        if (available < sizeof(*p) + end) return AUK_RESOURCE_LIMIT;
         size_t size = old ? old * 2 : 4096;
         if (size < sizeof(*p) + end || size > available) size = sizeof(*p) + end;
         p = realloc(p, size);
-        if (!p) return TEAL_NO_MEMORY;
+        if (!p) return AUK_NO_MEMORY;
         p->capacity = size - sizeof(*p);
         b->bytes += size - old;
         w->used += size - old;
@@ -258,7 +258,7 @@ static teal_status bulk_text(column_store *t, dc_block *b, dc_column *col, size_
     }
     memcpy(p->bytes + start, v.as.text, v.length);
     ends[i] = (uint32_t)end;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Discard growth slack once per completed block, before readers can
@@ -285,12 +285,12 @@ void dc_seal_block(column_store *t) {
 
 /* Promote before writing the exceptional value. The embedded allocation
  * stays with the block. Its separate wide vector shares the same lifetime. */
-teal_status dc_promote(column_store *t, dc_block *b, int j, size_t n) {
+auk_status dc_promote(column_store *t, dc_block *b, int j, size_t n) {
     dc_column *col = b->columns + j;
     size_t bytes = b->capacity * (col->tiny ? sizeof(uint32_t) : sizeof(int64_t));
-    if (bytes > r_available(t->work)) return TEAL_RESOURCE_LIMIT;
+    if (bytes > r_available(t->work)) return AUK_RESOURCE_LIMIT;
     void *wide = r_reserve(t->work, bytes);
-    if (!wide) return TEAL_NO_MEMORY;
+    if (!wide) return AUK_NO_MEMORY;
     if (col->tiny) {
         for (size_t i = 0; i < n; ++i) ((uint32_t *)wide)[i] = ((uint8_t *)col->data)[i];
         col->tiny = false;
@@ -302,30 +302,30 @@ teal_status dc_promote(column_store *t, dc_block *b, int j, size_t n) {
     col->data = wide;
     col->expanded = true;
     b->bytes += bytes;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Short per-column history only for private byte-coded CSV columns.
  * A hint refers to a stable first-page code. Always check the full word. */
-static inline teal_status csv_intern(column_store *t, dc_column *col, cell text, uint32_t *code) {
+static inline auk_status csv_intern(column_store *t, dc_column *col, cell text, uint32_t *code) {
     unsigned slot = text.length ? (unsigned char)text.as.text[0] & 3 : 0;
     uint32_t id = col->recent[slot];
     if (id) {
         const dc_word *word = t->dict.words + id - 1;
         if (word->length == text.length && !memcmp(word->data, text.as.text, text.length)) {
             *code = id;
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
     TRY(dc_intern(&t->dict, NULL, t->work, text, code));
     if (*code <= UINT8_MAX) col->recent[slot] = (uint8_t)*code;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Append to a private store. A CSV worker discards the entire store
  * on failure. An Appender with only fixed-width and coded columns can
  * instead roll back to the saved dictionary and previous row count. */
-teal_status dc_bulk_row(column_store *t, const cell *row, const dc_dictionary *saved) {
+auk_status dc_bulk_row(column_store *t, const cell *row, const dc_dictionary *saved) {
     workspace *w = t->work;
     if (!t->last || t->last->count == t->last->capacity) {
         if (!saved) dc_seal_block(t);
@@ -371,30 +371,30 @@ teal_status dc_bulk_row(column_store *t, const cell *row, const dc_dictionary *s
         if (saved) col->valid[i / 8] |= bit;
     }
     r_peak(w, 0);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status append_value(column_store *table, const dc_dictionary *saved, const cell *row) {
+static auk_status append_value(column_store *table, const dc_dictionary *saved, const cell *row) {
     if (table->indexed) drop_indexes(table);
     workspace *work = table->work;
-    uint32_t codes[TEAL_FIELDS] = {0};
+    uint32_t codes[AUK_FIELDS] = {0};
     for (int j = 0; j < table->width; j++)
         if (dc_coded(table, j) && !row[j].is_null) TRY(dc_intern(&table->dict, saved, work, row[j], &codes[j]));
     size_t available = r_available(work);
-    char *copies[TEAL_FIELDS] = {0};
-    teal_status rc = TEAL_OK;
+    char *copies[AUK_FIELDS] = {0};
+    auk_status rc = AUK_OK;
     /* Make every fallible allocation before publishing a slot. */
     for (int j = 0; j < table->width; j++) {
         if (row[j].is_null || codes[j] || !r_span(table->types[j])) continue;
         size_t n = (size_t)row[j].length + 1;
         if (n > available) {
-            rc = TEAL_RESOURCE_LIMIT;
+            rc = AUK_RESOURCE_LIMIT;
             goto fail;
         }
         available -= n;
         copies[j] = dc_copy(row[j].as.text, row[j].length);
         if (!copies[j]) {
-            rc = TEAL_NO_MEMORY;
+            rc = AUK_NO_MEMORY;
             goto fail;
         }
     }
@@ -421,19 +421,19 @@ static teal_status append_value(column_store *table, const dc_dictionary *saved,
             cell *slot = (cell *)col->data + i;
             *slot = row[j];
             slot->as.text = copies[j];
-        } else if (table->types[j].id == TEAL_DATE) {
+        } else if (table->types[j].id == AUK_DATE) {
             ((int32_t *)col->data)[i] = (int32_t)row[j].as.i;
         } else {
             int64_t *data = col->data;
             data[i] = row[j].as.i;
             if (integral(table->types[j])) record_key(&col->index, data[i]);
-            else if (table->types[j].id == TEAL_DECIMAL) index_key(&col->index, data[i]);
+            else if (table->types[j].id == AUK_DECIMAL) index_key(&col->index, data[i]);
         }
     }
     r_charge(work, payload);
     b->count++;
     table->n++;
-    return TEAL_OK;
+    return AUK_OK;
 fail:
     for (int j = 0; j < table->width; j++) free(copies[j]);
     return rc;
@@ -442,7 +442,7 @@ fail:
 /* Insert a compatible chunk directly into the private vectors. Reserve
  * every slot in the current block before an intern can fail so that
  * the caller's chunk rollback also removes a partially filled block. */
-teal_status dc_stage_vectors(column_store *t, const dc_dictionary *saved, const dc_chunk_input *src, size_t rows) {
+auk_status dc_stage_vectors(column_store *t, const dc_dictionary *saved, const dc_chunk_input *src, size_t rows) {
     workspace *w = t->work;
     for (size_t pos = 0; pos < rows;) {
         if (!t->last || t->last->count == t->last->capacity) TRY(new_block(t, r_available(w), false));
@@ -468,13 +468,13 @@ teal_status dc_stage_vectors(column_store *t, const dc_dictionary *saved, const 
                     uint32_t len = s->value.inlined.length;
                     const char *ptr =
                         len <= sizeof(s->value.inlined.inlined) ? s->value.inlined.inlined : s->value.pointer.ptr;
-                    if (!teal_valid_utf8(ptr, len)) return TEAL_INPUT;
+                    if (!auk_valid_utf8(ptr, len)) return AUK_INPUT;
                     uint32_t *code = (uint32_t *)col->data + k;
                     TRY(dc_intern(&t->dict, saved, w, (cell){.as.text = ptr, .length = len}, code));
                     index_key(&col->index, *code);
                 } else {
                     int64_t value =
-                        t->types[j].id == TEAL_BIGINT ? ((const int64_t *)data)[i] : ((const int32_t *)data)[i];
+                        t->types[j].id == AUK_BIGINT ? ((const int64_t *)data)[i] : ((const int32_t *)data)[i];
                     ((int64_t *)col->data)[k] = value;
                     record_key(&col->index, value);
                 }
@@ -484,7 +484,7 @@ teal_status dc_stage_vectors(column_store *t, const dc_dictionary *saved, const 
         r_peak(w, 0);
         pos += n;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Transfer a large fixed-width batch without rebuilding every row.
@@ -492,7 +492,7 @@ teal_status dc_stage_vectors(column_store *t, const dc_dictionary *saved, const 
  * translating codes so failure can restore the dictionary and retry
  * by copying into the existing tail. No fallible work follows recoding. */
 bool dc_link_staged(column_store *table, column_store *pending) {
-    if (!table->last || pending->n < TEAL_DEFAULT_BLOCK_ROWS || pending->n > SIZE_MAX - table->n) return false;
+    if (!table->last || pending->n < AUK_DEFAULT_BLOCK_ROWS || pending->n > SIZE_MAX - table->n) return false;
     for (int j = 0; j < table->width; ++j)
         if (r_span(table->types[j]) && (!dc_coded(table, j) || !dc_coded(pending, j))) return false;
     workspace *w = table->work;
@@ -517,9 +517,9 @@ bool dc_link_staged(column_store *table, column_store *pending) {
 /* Indexes are optional. A writer may evict them before a memory
  * limit would otherwise reject a row. No columns have been published
  * by a failed append and repeated dictionary interns are idempotent. */
-teal_status dc_append(column_store *t, const dc_dictionary *saved, const cell *row) {
-    teal_status rc = append_value(t, saved, row);
-    if (rc == TEAL_RESOURCE_LIMIT && t->catalog) {
+auk_status dc_append(column_store *t, const dc_dictionary *saved, const cell *row) {
+    auk_status rc = append_value(t, saved, row);
+    if (rc == AUK_RESOURCE_LIMIT && t->catalog) {
         bool reclaimed = false;
         for (int i = 0; i < t->catalog->n; i++) {
             column_store *other = t->catalog->entries[i].store;
@@ -556,12 +556,12 @@ void dc_truncate(column_store *table, size_t keep) {
                         free((void *)spans[i].as.text);
                     }
                 }
-                col->index = (teal_block){0};
+                col->index = (auk_block){0};
                 for (size_t i = 0; i < n; i++) {
                     if (!present(col, i)) col->index.has_null = true;
                     else if (integral(table->types[j])) record_key(&col->index, dc_number(col, i));
                     else if (dc_coded(table, j)) index_key(&col->index, dc_code(col, i));
-                    else if (table->types[j].id == TEAL_DECIMAL && !r_wide_decimal(table->types[j]))
+                    else if (table->types[j].id == AUK_DECIMAL && !r_wide_decimal(table->types[j]))
                         index_key(&col->index, dc_number(col, i));
                 }
             }
@@ -609,11 +609,11 @@ unsigned dc_aggregate_mask(const scan_filter *f, int *value) {
             field = (int)arg->val;
         }
         switch (n->op) {
-        case OP_COUNT: mask |= TEAL_AGG_BIT(n->a ? TEAL_COUNT_AMOUNT : TEAL_COUNT_ALL); break;
-        case OP_SUM: mask |= TEAL_AGG_BIT(TEAL_SUM_AMOUNT); break;
-        case OP_AVG: mask |= TEAL_AGG_BIT(TEAL_AVG_AMOUNT); break;
-        case OP_MIN: mask |= TEAL_AGG_BIT(TEAL_MIN_AMOUNT); break;
-        case OP_MAX: mask |= TEAL_AGG_BIT(TEAL_MAX_AMOUNT); break;
+        case OP_COUNT: mask |= AUK_AGG_BIT(n->a ? AUK_COUNT_AMOUNT : AUK_COUNT_ALL); break;
+        case OP_SUM: mask |= AUK_AGG_BIT(AUK_SUM_AMOUNT); break;
+        case OP_AVG: mask |= AUK_AGG_BIT(AUK_AVG_AMOUNT); break;
+        case OP_MIN: mask |= AUK_AGG_BIT(AUK_MIN_AMOUNT); break;
+        case OP_MAX: mask |= AUK_AGG_BIT(AUK_MAX_AMOUNT); break;
         default: return 0;
         }
     }
@@ -621,7 +621,7 @@ unsigned dc_aggregate_mask(const scan_filter *f, int *value) {
     return mask;
 }
 
-static void transfer_totals(const scan_filter *f, const teal_total *batch) {
+static void transfer_totals(const scan_filter *f, const auk_total *batch) {
     for (int i = f->step->lo; i < f->step->hi; i++) {
         const ins *n = f->code + i;
         if (!r_agg_op(n->op)) continue;
@@ -632,8 +632,8 @@ static void transfer_totals(const scan_filter *f, const teal_total *batch) {
     }
 }
 
-static teal_column vector(const dc_column *col) {
-    return (teal_column){col->data, col->index.has_null ? col->valid : NULL};
+static auk_column vector(const dc_column *col) {
+    return (auk_column){col->data, col->index.has_null ? col->valid : NULL};
 }
 
 typedef struct {
@@ -655,7 +655,7 @@ static bool can_match(const correlation *idx, int field, const dc_column *cols, 
     const dc_column *key = cols + field;
     if (key->index.has_null && !present(key, i)) return false;
     int64_t value = dc_number(key, i);
-    size_t h = idx->dense ? (uint64_t)value - idx->base : teal_bucket(value, idx->mask);
+    size_t h = idx->dense ? (uint64_t)value - idx->base : auk_bucket(value, idx->mask);
     if (h > idx->mask) return false;
     const uint8_t *keep = selected_keys(idx);
     return keep ? keep[h] != 0 : idx->heads[h] != 0;
@@ -669,7 +669,7 @@ size_t dc_sorted_blocks(const column_store *t, int key) {
     size_t count = 0;
     int64_t last = INT64_MIN;
     for (const dc_block *b = t->first; b; b = b->next) {
-        const teal_block *idx = &b->columns[key].index;
+        const auk_block *idx = &b->columns[key].index;
         if (!idx->has_key || !idx->ordered || idx->has_null || idx->min < last) return 0;
         last = idx->max;
         count++;
@@ -779,7 +779,7 @@ static bool indexed_seek(const column_store *t, const scan_filter *f, const dc_g
  * complete conjuncts whose inputs cannot be NULL are proven true. */
 static void proven_terms(correlation *seek, const column_store *t, const dc_guard *guard) {
     if (!guard->local || !guard->root || guard->exact) return;
-    bool nullable[TEAL_FIELDS] = {0}, known[R_NODES + 1] = {0};
+    bool nullable[AUK_FIELDS] = {0}, known[R_NODES + 1] = {0};
     for (const dc_block *b = t->first; b; b = b->next)
         for (int j = 0; j < t->width; j++) nullable[j] |= b->columns[j].index.has_null;
     for (unsigned i = 1; i <= guard->count; i++) {
@@ -825,9 +825,9 @@ static void build_seek(const column_store *t, const scan_filter *f) {
     }
     /* A NULL equality has unknown truth, so a later conjunct could still
      * raise an error. Leave nullable key columns to the ordinary scan. */
-    teal_block range = {0};
+    auk_block range = {0};
     for (const dc_block *b = t->first; b; b = b->next) {
-        const teal_block *index = &b->columns[f->column].index;
+        const auk_block *index = &b->columns[f->column].index;
         if (!f->join && index->has_null) return;
         if (index->has_key) {
             index_key(&range, index->min);
@@ -862,14 +862,14 @@ static void build_seek(const column_store *t, const scan_filter *f) {
         location *r = rows + n;
         const dc_column *keys = r->block->columns + f->column;
         size_t h = seek->dense ? (uint64_t)dc_number(keys, r->index) - seek->base
-                               : teal_bucket(dc_number(keys, r->index), seek->mask);
+                               : auk_bucket(dc_number(keys, r->index), seek->mask);
         r->next = heads[h];
         heads[h] = (uint32_t)n--;
     }
     f->stats->scanned += t->n;
 }
 
-static inline teal_status emit_row(const column_store *t, const dc_column *cols, size_t i, const scan_filter *f,
+static inline auk_status emit_row(const column_store *t, const dc_column *cols, size_t i, const scan_filter *f,
                                    visitor emit, void *ctx) {
     if (f && f->target) {
         for (unsigned k = 0; k < f->count; k++) {
@@ -878,7 +878,7 @@ static inline teal_status emit_row(const column_store *t, const dc_column *cols,
         }
         return emit(ctx, f->target);
     }
-    cell row[TEAL_FIELDS];
+    cell row[AUK_FIELDS];
     for (int j = 0; j < t->width; j++) row[j] = dc_read(t, cols + j, j, i);
     return emit(ctx, row);
 }
@@ -892,31 +892,31 @@ static inline bool second_match(const scan_filter *f, const dc_column *cols, siz
     return (dc_number(key, i) == f->other) != f->unequal;
 }
 
-static teal_status seek_rows(const column_store *t, visitor emit, void *ctx, const scan_filter *f) {
+static auk_status seek_rows(const column_store *t, visitor emit, void *ctx, const scan_filter *f) {
     if (f->seek->index) {
         const dc_index *idx = f->seek->index;
         uint64_t slot = (uint64_t)f->value - idx->base;
-        if (slot >= idx->slots) return TEAL_OK;
+        if (slot >= idx->slots) return AUK_OK;
         const uint8_t *keep = selected_keys(f->seek);
-        if (keep && !keep[slot]) return TEAL_OK;
+        if (keep && !keep[slot]) return AUK_OK;
         uint32_t id = f->seek->heads[slot];
         probe_run *run = f->seek->cached && f->second && !f->stop ? f->seek->data : NULL;
         if (run && run->column == f->second && run->value == f->value) {
             for (unsigned k = 0; k < run->n; k++) {
                 if (!run->rows[k].missing && ((run->rows[k].key == f->other) == f->unequal)) continue;
                 uint32_t row = run->rows[k].id - 1;
-                const dc_block *b = idx->dir[row / TEAL_DEFAULT_BLOCK_ROWS].block;
-                TRY(emit_row(t, b->columns, row % TEAL_DEFAULT_BLOCK_ROWS, f, emit, ctx));
+                const dc_block *b = idx->dir[row / AUK_DEFAULT_BLOCK_ROWS].block;
+                TRY(emit_row(t, b->columns, row % AUK_DEFAULT_BLOCK_ROWS, f, emit, ctx));
             }
-            return TEAL_OK;
+            return AUK_OK;
         }
         if (run) {
             run->column = 0;
             run->n = 0;
         }
         while (id) {
-            const index_block *page = idx->dir + (id - 1) / TEAL_DEFAULT_BLOCK_ROWS;
-            size_t i = (id - 1) % TEAL_DEFAULT_BLOCK_ROWS;
+            const index_block *page = idx->dir + (id - 1) / AUK_DEFAULT_BLOCK_ROWS;
+            size_t i = (id - 1) % AUK_DEFAULT_BLOCK_ROWS;
             const dc_column *cols = page->block->columns;
             if (run && run->n == RUN_POSITIONS) run = NULL;
             if (run) {
@@ -934,7 +934,7 @@ static teal_status seek_rows(const column_store *t, visitor emit, void *ctx, con
             run->column = f->second;
             run->value = f->value;
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (f->seek->blocks) {
         ordered_cursor *cursor = f->seek->data;
@@ -970,15 +970,15 @@ static teal_status seek_rows(const column_store *t, visitor emit, void *ctx, con
             for (; i < b->count && dc_number(col, i) == f->value; i++) {
                 if (!second_match(f, b->columns, i)) continue;
                 TRY(emit_row(t, b->columns, i, f, emit, ctx));
-                if (f->stop && *f->stop) return TEAL_OK;
+                if (f->stop && *f->stop) return AUK_OK;
             }
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     const location *rows = f->seek->data;
     const uint32_t *heads = f->seek->heads;
-    size_t h = f->seek->dense ? (uint64_t)f->value - f->seek->base : teal_bucket(f->value, f->seek->mask);
-    if (h > f->seek->mask) return TEAL_OK;
+    size_t h = f->seek->dense ? (uint64_t)f->value - f->seek->base : auk_bucket(f->value, f->seek->mask);
+    if (h > f->seek->mask) return AUK_OK;
     for (uint32_t id = heads[h]; id; id = rows[id].next) {
         const location *r = rows + id;
         const dc_column *cols = r->block->columns;
@@ -987,7 +987,7 @@ static teal_status seek_rows(const column_store *t, visitor emit, void *ctx, con
         TRY(emit_row(t, cols, r->index, f, emit, ctx));
         if (f->stop && *f->stop) break;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Find a half-open interval implied by the local AND terms. Testing a
@@ -1017,7 +1017,7 @@ static void find_interval(const dc_guard *g, int id, scan_range *range) {
 /* An ordered non-null block can only match a set bit within its
  * key bounds. Check whole words including the boundary words. A
  * false positive there just sends the block to the usual row checks. */
-static bool possible_subset(const correlation *set, const teal_block *range, size_t count) {
+static bool possible_subset(const correlation *set, const auk_block *range, size_t count) {
     if (!range->has_key || range->has_null || !range->ordered) return true;
     int64_t low = (int64_t)set->base, high = (int64_t)(set->base + set->mask);
     if (range->max < low || range->min > high) return false;
@@ -1030,12 +1030,12 @@ static bool possible_subset(const correlation *set, const teal_block *range, siz
     return false;
 }
 
-teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const scan_filter *f) {
+auk_status dc_scan(const column_store *table, visitor emit, void *ctx, const scan_filter *f) {
     if (f && f->seek) {
         if (!f->seek->attempted) build_seek(table, f);
-        if (f->join && !emit) return TEAL_OK;
+        if (f->join && !emit) return AUK_OK;
         if (f->seek->data || f->seek->index) return seek_rows(table, emit, ctx, f);
-        if (f->require_seek) return TEAL_RESOURCE_LIMIT;
+        if (f->require_seek) return AUK_RESOURCE_LIMIT;
     }
     dc_guard guard;
     dc_prepare_guard(&guard, f ? f->conditions : NULL, 0, table);
@@ -1043,7 +1043,7 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
     find_interval(&guard, guard.root, &range);
     int value = 0;
     unsigned mask = dc_aggregate_mask(f, &value);
-    teal_total batch = {0};
+    auk_total batch = {0};
     int key = f ? f->key : -1;
     bool swap = false;
     bool sample_order = f && f->required && f->required->dense && f->future && guard.safe && f->future->dense &&
@@ -1067,7 +1067,7 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
             continue;
         }
         if (mask) {
-            if (key < 0 && mask == TEAL_AGG_BIT(TEAL_COUNT_ALL)) {
+            if (key < 0 && mask == AUK_AGG_BIT(AUK_COUNT_ALL)) {
                 batch.count += b->count;
                 f->stats->scanned += b->count;
                 continue;
@@ -1086,7 +1086,7 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
                 for (size_t i = lo; i < hi; ++i) {
                     if (!all) i = dc_next(keys, i, hi, (uint64_t)f->low, span);
                     if (i == hi) break;
-                    if (mask == TEAL_AGG_BIT(TEAL_COUNT_ALL)) ++batch.count;
+                    if (mask == AUK_AGG_BIT(AUK_COUNT_ALL)) ++batch.count;
                     else {
                         bool valid = !amounts->index.has_null || present(amounts, i);
                         total_add(&batch, valid ? dc_number(amounts, i) : 0, !valid, mask);
@@ -1095,16 +1095,16 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
                 f->stats->scanned += b->count;
                 continue;
             }
-            teal_block index = keys->index;
-            teal_table view = {.keys = vector(keys),
+            auk_block index = keys->index;
+            auk_table view = {.keys = vector(keys),
                                .amounts = vector(b->columns + value),
                                .blocks = 1,
                                .rows = b->count,
                                .block_rows = b->count,
                                .index = &index};
             int64_t bounds[] = {f->low, f->high};
-            teal_result stats = {0};
-            teal_scan_total(&view, mask, key >= 0, bounds, true, &batch, &stats);
+            auk_result stats = {0};
+            auk_scan_total(&view, mask, key >= 0, bounds, true, &batch, &stats);
             f->stats->scanned += stats.rows_scanned;
             continue;
         }
@@ -1127,7 +1127,7 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
         bool check_key = f && f->required;
         if (check_key && f->required->index && !f->required->data &&
             f->required->index->distinct == f->required->index->slots) {
-            const teal_block *block = &b->columns[f->required_field].index;
+            const auk_block *block = &b->columns[f->required_field].index;
             if (!block->has_null && block->has_key &&
                 (uint64_t)block->min - f->required->base <= f->required->mask &&
                 (uint64_t)block->max - f->required->base <= f->required->mask)
@@ -1156,7 +1156,7 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
         if (swap) early = f->future;
         if (early && !ranged && early->dense) {
             const dc_column *col = b->columns + (swap ? f->future_field : f->required_field);
-            const teal_block *r = &col->index;
+            const auk_block *r = &col->index;
             if (!r->has_null && r->has_key && (uint64_t)r->min - early->base <= early->mask &&
                 (uint64_t)r->max - early->base <= early->mask) {
                 probe = col;
@@ -1233,11 +1233,11 @@ teal_status dc_scan(const column_store *table, visitor emit, void *ctx, const sc
                 continue;
             }
             TRY(emit_row(table, b->columns, i, f, emit, ctx));
-            if (f && f->stop && *f->stop) return TEAL_OK;
+            if (f && f->stop && *f->stop) return AUK_OK;
         }
     }
     if (mask) transfer_totals(f, &batch);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* The caller takes one partition. Thread creation failure leaves that

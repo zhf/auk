@@ -1,5 +1,5 @@
-#ifndef TEAL_DC_ORDER_H
-#define TEAL_DC_ORDER_H
+#ifndef AUK_DC_ORDER_H
+#define AUK_DC_ORDER_H
 #include "adapter.h"
 
 /* Intermediate columns include hidden ORDER BY expressions. The row
@@ -14,7 +14,7 @@ typedef struct dc_order {
     uint8_t *nulls;
     uint16_t roots[R_WIDTH];
     const dc_dictionary *dict[R_WIDTH];
-    int64_t *upper[TEAL_FIELDS];
+    int64_t *upper[AUK_FIELDS];
     bool windows;
 } dc_order;
 

@@ -11,7 +11,7 @@ static void order(row_store *store, const window_spec *w, int start) {
     store->key[store->keys++] = (sort_key){.index = (uint8_t)(store->width - 1)};
 }
 
-void r_window_init(const teal_program *p, const stage *s, const row_store *out, row_store *pending) {
+void r_window_init(const auk_program *p, const stage *s, const row_store *out, row_store *pending) {
     int key = out->width;
     const window_spec *first = NULL;
     for (unsigned i = 0; i < s->schema.count; i++) {
@@ -28,7 +28,7 @@ void r_window_init(const teal_program *p, const stage *s, const row_store *out, 
         for (int j = 0; j < w->keys; j++) pending->types[key++] = p->code[w->roots[j]].type;
     }
     if (!first) return;
-    pending->types[key++] = KIND(TEAL_BIGINT);
+    pending->types[key++] = KIND(AUK_BIGINT);
     pending->width = key;
     order(pending, first, out->width);
 }
@@ -50,7 +50,7 @@ static void release_total(workspace *work, total *t) {
     *t = (total){0};
 }
 
-static teal_status pass(const ins *node, const window_spec *w, int col, const row_store *src, row_store *dst,
+static auk_status pass(const ins *node, const window_spec *w, int col, const row_store *src, row_store *dst,
                         int restore) {
     row_iter current = {.store = src}, previous = {.store = src}, ahead = {.store = src};
     const cell *row = NULL, *prev = NULL, *next = NULL;
@@ -59,7 +59,7 @@ static teal_status pass(const ins *node, const window_spec *w, int col, const ro
     ins agg = {.op = (uint16_t)fn, .type = node->type};
     dtype arg = src->types[col];
     total t = {0};
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     if (r_agg_op(fn) && (w->frame == FRAME_PARTITION || w->frame == FRAME_PEERS)) rc = r_next(&ahead, &next);
     if (fn == OP_LEAD)
         for (uint32_t k = 0; k < w->distance; k++) {
@@ -129,7 +129,7 @@ static teal_status pass(const ins *node, const window_spec *w, int col, const ro
     return rc;
 }
 
-teal_status r_windows(const teal_program *p, const stage *s, row_store *src, row_store *out) {
+auk_status r_windows(const auk_program *p, const stage *s, row_store *src, row_store *out) {
     int key = out->width;
     for (unsigned i = 0; i < s->schema.count; i++) {
         const ins *n = p->code + s->values[i];
@@ -160,13 +160,13 @@ teal_status r_windows(const teal_program *p, const stage *s, row_store *src, row
         } else if (!out->keys) {
             /* The window's ORDER BY does not order the SELECT itself. */
             restore = out->width++;
-            out->types[restore] = KIND(TEAL_BIGINT);
+            out->types[restore] = KIND(AUK_BIGINT);
             out->key[out->keys++] = (sort_key){.index = (uint8_t)restore};
         }
-        teal_status rc = pass(n, w, (int)i, src, dst, restore);
+        auk_status rc = pass(n, w, (int)i, src, dst, restore);
         r_clean(src);
         *src = next;
         if (rc) return rc;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }

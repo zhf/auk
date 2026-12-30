@@ -14,17 +14,17 @@ static bool prepare_filter(batch *b, unsigned id) {
     if (test->op == OP_NULL || test->op == OP_NONNULL)
         return !r_span(field->type) || dictionary(q, (unsigned)field->val) != NULL;
     if (test->op < OP_EQ || test->op > OP_GE) return false;
-    if (field->type.id == TEAL_TEXT) {
+    if (field->type.id == AUK_TEXT) {
         const dc_dictionary *dict = dictionary(q, (unsigned)field->val);
-        if (!dict || value->type.id != TEAL_TEXT || !dc_constant(q->program, q->args, value, &pred->bound))
+        if (!dict || value->type.id != AUK_TEXT || !dc_constant(q->program, q->args, value, &pred->bound))
             return false;
         pred->bound_code = dc_find_word(dict, pred->bound);
         return true;
     }
-    if (field->type.id == TEAL_DATE || field->type.id == TEAL_TIMESTAMP)
+    if (field->type.id == AUK_DATE || field->type.id == AUK_TIMESTAMP)
         return r_same(field->type, value->type) && dc_constant(q->program, q->args, value, &pred->bound);
-    if (field->type.id == TEAL_DECIMAL) {
-        if (!integral(value->type) && value->type.id != TEAL_DECIMAL) return false;
+    if (field->type.id == AUK_DECIMAL) {
+        if (!integral(value->type) && value->type.id != AUK_DECIMAL) return false;
         cell v;
         char buf[R_SCRATCH];
         return dc_constant(q->program, q->args, value, &v) &&
@@ -69,7 +69,7 @@ bool dc_plan_batch(batch *b) {
         if (b->key[j]) {
             if (q->path) return false;
             dtype type = code[b->key[j]].type;
-            if (!integral(type) && type.id != TEAL_DECIMAL) return false;
+            if (!integral(type) && type.id != AUK_DECIMAL) return false;
             need[b->key[j]] = true;
         } else {
             unsigned col = s->groups[j];
@@ -78,17 +78,17 @@ bool dc_plan_batch(batch *b) {
                 col = q->path->slots[col];
                 if (col >= R_DERIVED) {
                     unsigned id = col - R_DERIVED;
-                    if (!integral(code[id].type) && code[id].type.id != TEAL_DECIMAL) return false;
+                    if (!integral(code[id].type) && code[id].type.id != AUK_DECIMAL) return false;
                     b->key[j] = (uint16_t)id;
                     continue;
                 }
-                b->carry |= col >= TEAL_FIELDS;
-                type = q->path->tables[col / TEAL_FIELDS]->store->types[col % TEAL_FIELDS];
+                b->carry |= col >= AUK_FIELDS;
+                type = q->path->tables[col / AUK_FIELDS]->store->types[col % AUK_FIELDS];
             } else
                 type =
                     col < (unsigned)q->left->width ? q->left->types[col] : q->right->types[col - q->left->width];
             b->key_dicts[j] = dictionary(q, col);
-            if (!integral(type) && type.id != TEAL_DECIMAL && !b->key_dicts[j]) return false;
+            if (!integral(type) && type.id != AUK_DECIMAL && !b->key_dicts[j]) return false;
             b->key[j] = (uint16_t)(R_NODES + 1 + j);
             b->ops[b->nops++] = b->key[j];
         }
@@ -107,10 +107,10 @@ bool dc_plan_batch(batch *b) {
             n->op == OP_IN || n->op == OP_OUTER || n->op == OP_PARENT_AGG)
             return false;
         if (r_agg_op(n->op)) {
-            if (n->b || n->op >= OP_FIRST || (n->op == OP_AVG && n->type.id == TEAL_TIMESTAMP)) return false;
+            if (n->b || n->op >= OP_FIRST || (n->op == OP_AVG && n->type.id == AUK_TIMESTAMP)) return false;
             /* The row path sorts DISTINCT values before summing. Keep
              * that order for floating-point operations. */
-            if (n->val && (n->op == OP_SUM || n->op == OP_AVG) && code[n->a].type.id == TEAL_DOUBLE) return false;
+            if (n->val && (n->op == OP_SUM || n->op == OP_AVG) && code[n->a].type.id == AUK_DOUBLE) return false;
             /* SUM and AVG of the same input share both the widened sum
              * and its non-NULL count. Final conversion is still per call. */
             unsigned slot = b->nagg;
@@ -142,11 +142,11 @@ bool dc_plan_batch(batch *b) {
                 b->reuse[i] = (uint16_t)(field - R_DERIVED);
                 continue;
             }
-            b->carry |= field >= TEAL_FIELDS;
+            b->carry |= field >= AUK_FIELDS;
         }
-        if (n->type.id == TEAL_TEXT) {
+        if (n->type.id == AUK_TEXT) {
             if (n->op != OP_FIELD || !dictionary(q, q->path ? q->path->field[i] : (unsigned)n->val)) return false;
-        } else if (!integral(n->type) && n->type.id != TEAL_DOUBLE && n->type.id != TEAL_DECIMAL) {
+        } else if (!integral(n->type) && n->type.id != AUK_DOUBLE && n->type.id != AUK_DECIMAL) {
             if ((!q->sink && !calendar[i]) || r_span(n->type) || n->op != OP_FIELD) return false;
         }
         switch (n->op) {
@@ -155,17 +155,17 @@ bool dc_plan_batch(batch *b) {
         case OP_FIELD: break;
         case OP_YEAR:
             if (code[n->a].op != OP_FIELD ||
-                (code[n->a].type.id != TEAL_DATE && code[n->a].type.id != TEAL_TIMESTAMP))
+                (code[n->a].type.id != AUK_DATE && code[n->a].type.id != AUK_TIMESTAMP))
                 return false;
             calendar[n->a] = need[n->a] = true;
             break;
         case OP_CAST:
         case OP_NEG:
-            if (code[n->a].type.id == TEAL_TEXT) return false;
+            if (code[n->a].type.id == AUK_TEXT) return false;
             need[n->a] = true;
             break;
         case OP_DIV:
-            if (n->type.id != TEAL_DOUBLE) return false;
+            if (n->type.id != AUK_DOUBLE) return false;
             need[n->a] = need[n->b] = true;
             break;
         case OP_PLUS:

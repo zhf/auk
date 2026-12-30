@@ -1,5 +1,5 @@
-#ifndef TEAL_DUCKDB_FUSE_H
-#define TEAL_DUCKDB_FUSE_H
+#ifndef AUK_DUCKDB_FUSE_H
+#define AUK_DUCKDB_FUSE_H
 #include "adapter.h"
 
 /* Small fixed-width reductions. The first lane of every group counts

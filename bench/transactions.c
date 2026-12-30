@@ -1,5 +1,5 @@
 /* Resident allocation counts include pinned tables and optional indexes.
- * Run the same measurements with a fresh .tdb path to include durable sync. */
+ * Run the same measurements with a fresh .aukdb path to include durable sync. */
 #include "adapter.h"
 #include <time.h>
 

@@ -4,10 +4,10 @@
 #include "api_client.h"
 #include <string.h>
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 10
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 10
 #endif
-enum { ROWS = 65536, WIDTH = 32768, GROUPS = 32, WARM = 3, N = TEAL_API_CALLS };
+enum { ROWS = 65536, WIDTH = 32768, GROUPS = 32, WARM = 3, N = AUK_API_CALLS };
 _Static_assert(N > 0 && N <= 10000, "invalid sample count");
 #define RANGE " WHERE id>=? AND id<?"
 #define FILTER " FROM facts" RANGE

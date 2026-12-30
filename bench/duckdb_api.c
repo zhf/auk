@@ -4,10 +4,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "api_client.h"
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 200
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 200
 #endif
-enum { BASE = 8192, LARGE = 1048576, WARM = 20, N = TEAL_API_CALLS };
+enum { BASE = 8192, LARGE = 1048576, WARM = 20, N = AUK_API_CALLS };
 _Static_assert(N > 0 && N <= 10000, "API calls must be between 1 and 10000");
 
 static void emit(const char *what, int n, uint64_t ns, int smoke) {

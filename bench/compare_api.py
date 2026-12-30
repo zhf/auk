@@ -37,7 +37,7 @@ def worker(engine, path, client, trial):
         lib = ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
         lib.duckdb_library_version.restype = ctypes.c_char_p
     version = lib.duckdb_library_version().decode()
-    if not engine.startswith("duckdb") and not version.startswith("Teal "):
+    if not engine.startswith("duckdb") and not version.startswith("Auk "):
         raise ValueError(f"Unexpected provider {version}")
     print(engine, version, trial, file=sys.stderr)
     driver = ctypes.CDLL(client)
@@ -62,11 +62,11 @@ def compare(out, library, trials, samples, name, combined=None):
     client = out / "compat" / (name + "-benchmark.so")
     flags = ["-dynamiclib", "-undefined", "dynamic_lookup"] if sys.platform == "darwin" else ["-shared"]
     subprocess.run([os.getenv("HOST_CC", "cc"), "-std=c17", "-O3", "-fPIC", "-Wall", "-Wextra",
-                    "-Werror", "-DSHARED_CLIENT", f"-DTEAL_API_CALLS={samples}",
+                    "-Werror", "-DSHARED_CLIENT", f"-DAUK_API_CALLS={samples}",
                     "-Ibench/reference/baseline", *flags,
                     f"bench/{driver}.c", "-o", client], cwd=ROOT, check=True)
-    engines = ["teal", "duckdb", "duckdb-default", "teal-ftlc"]
-    baseline = os.getenv("TEAL_BASELINE_LIB")
+    engines = ["auk", "duckdb", "duckdb-default", "auk-ftlc"]
+    baseline = os.getenv("AUK_BASELINE_LIB")
     if baseline:
         baseline = Path(baseline).resolve(strict=True)
         if baseline.samefile(library):
@@ -79,7 +79,7 @@ def compare(out, library, trials, samples, name, combined=None):
         for trial in range(1, trials + 1):
             start = (trial - 1) % len(engines)
             for engine in engines[start:] + engines[:start]:
-                if engine == "teal-ftlc":
+                if engine == "auk-ftlc":
                     cmd = [out / exe, str(trial)]
                 else:
                     provider = baseline if engine == "baseline" else library

@@ -6,7 +6,7 @@
 static bool missing(const dc_vector *, size_t);
 
 static distinct_slot *find_slot(distinct_slot *slots, size_t capacity, uint64_t owner, uint64_t block) {
-    size_t i = (teal_hash((int64_t)owner) + teal_hash((int64_t)block)) & (capacity - 1);
+    size_t i = (auk_hash((int64_t)owner) + auk_hash((int64_t)block)) & (capacity - 1);
     while (slots[i].bits && (slots[i].owner != owner || slots[i].block != block)) i = (i + 1) & (capacity - 1);
     return slots + i;
 }
@@ -27,7 +27,7 @@ static bool distinct_grow(batch *b) {
 }
 
 static bool collect_distinct(batch *b, unsigned j, const ins *n, const dc_vector *v, bool grouped) {
-    bool real = b->q->program->code[n->a].type.id == TEAL_DOUBLE;
+    bool real = b->q->program->code[n->a].type.id == AUK_DOUBLE;
     for (size_t i = 0; i < b->n; i++) {
         if (missing(v, i)) continue;
         size_t g = grouped ? b->ids[i] : 0;
@@ -58,7 +58,7 @@ static bool collect_distinct(batch *b, unsigned j, const ins *n, const dc_vector
 }
 
 static size_t bucket(const lookup *h, int64_t key) {
-    if (!h->dense) return teal_hash(key) & (h->slots - 1);
+    if (!h->dense) return auk_hash(key) & (h->slots - 1);
     uint64_t offset = (uint64_t)key - h->base;
     return offset < h->slots ? (size_t)offset : h->slots;
 }
@@ -76,7 +76,7 @@ static bool build_lookup(batch *b) {
     }
     unsigned k = b->q->step->rkey;
     bool text = dc_coded(right, k);
-    teal_block range = {0};
+    auk_block range = {0};
     if (text) {
         /* Translate the build side once. Every probe then uses the left
          * table's codes, even for independently populated dictionaries. */
@@ -84,7 +84,7 @@ static bool build_lookup(batch *b) {
         index_key(&range, (int64_t)b->q->left->dict.count);
     }
     for (const dc_block *block = right->first; !text && block; block = block->next) {
-        const teal_block *index = &block->columns[k].index;
+        const auk_block *index = &block->columns[k].index;
         if (index->has_key) {
             index_key(&range, index->min);
             index_key(&range, index->max);
@@ -148,7 +148,7 @@ static size_t group_slot(const grouping *m, const cell *key) {
     size_t mask = 2 * m->capacity - 1;
     size_t h = 0;
     for (unsigned j = 0; j < m->width; j++)
-        h = h * 1000003u + (key[j].is_null ? SIZE_MAX : teal_hash(key[j].as.i));
+        h = h * 1000003u + (key[j].is_null ? SIZE_MAX : auk_hash(key[j].as.i));
     size_t at = h & mask;
     while (m->slots[at]) {
         const cell *k = m->groups[m->slots[at] - 1].key;
@@ -167,12 +167,12 @@ static void choose_domain(batch *b) {
     if (q->sink || q->right || (!b->dependent && s->ngroup != 1) || q->options->group[0] || !q->left->n) return;
     unsigned col = q->path ? q->path->slots[s->groups[0]] : s->groups[0];
     if (col >= R_DERIVED) return;
-    const column_store *source = q->path ? q->path->tables[col / TEAL_FIELDS]->store : q->left;
-    col %= TEAL_FIELDS;
+    const column_store *source = q->path ? q->path->tables[col / AUK_FIELDS]->store : q->left;
+    col %= AUK_FIELDS;
     if (!integral(source->types[col])) return;
-    teal_block bounds = {0};
+    auk_block bounds = {0};
     for (const dc_block *block = source->first; block; block = block->next) {
-        const teal_block *idx = &block->columns[col].index;
+        const auk_block *idx = &block->columns[col].index;
         if (idx->has_null || !idx->has_key) return;
         index_key(&bounds, idx->min);
         index_key(&bounds, idx->max);
@@ -189,7 +189,7 @@ static void choose_domain(batch *b) {
         span < budget / stride / 2) {
         b->first_key = (uint64_t)bounds.min;
         b->domain = (size_t)span + 1;
-    } else if (b->nagg && (!q->path || q->path->slots[s->groups[0]] < TEAL_FIELDS) &&
+    } else if (b->nagg && (!q->path || q->path->slots[s->groups[0]] < AUK_FIELDS) &&
                dc_sorted_blocks(q->left, (int)col))
         b->runs = true;
 }
@@ -259,7 +259,7 @@ static void gather(const batch *b, dc_vector *v, unsigned column) {
     v->data = v->values;
     v->nullable = false;
     v->dict = dictionary(b->q, column);
-    if (b->chain && column >= TEAL_FIELDS) {
+    if (b->chain && column >= AUK_FIELDS) {
         dc_chain_gather(b->chain, positions(b), column, v, b->n);
         return;
     }
@@ -340,10 +340,10 @@ static bool evaluate(batch *b, unsigned id) {
     const dc_vector *l = b->v[n->a], *r = n->b ? b->v[n->b] : NULL;
     v->nullable = l->nullable || (r && r->nullable);
     if (n->op == OP_YEAR) {
-        teal_type type = (teal_type)q->program->code[n->a].type.id;
+        auk_type type = (auk_type)q->program->code[n->a].type.id;
         for (size_t i = 0; i < b->n; i++) {
             v->nulls[i] = missing(l, i);
-            v->values[i] = v->nulls[i] ? 0 : teal_calendar_year(type, l->data[i]);
+            v->values[i] = v->nulls[i] ? 0 : auk_calendar_year(type, l->data[i]);
         }
         return true;
     }
@@ -352,12 +352,12 @@ static bool evaluate(batch *b, unsigned id) {
         if (v->nullable) memcpy(v->nulls, l->nulls, b->n);
         return true;
     }
-    if (n->type.id == TEAL_DOUBLE || n->type.id == TEAL_DECIMAL ||
-        (n->op == OP_CAST && q->program->code[n->a].type.id == TEAL_DECIMAL))
+    if (n->type.id == AUK_DOUBLE || n->type.id == AUK_DECIMAL ||
+        (n->op == OP_CAST && q->program->code[n->a].type.id == AUK_DECIMAL))
         return dc_arithmetic(q->program, n, l, r, v, b->n);
     /* Dispatch the common non-NULL operations once per vector. The checked
      * widening and missing-value path below handles the remaining cases. */
-    if (!v->nullable && n->type.id == TEAL_BIGINT) {
+    if (!v->nullable && n->type.id == AUK_BIGINT) {
         switch (n->op) {
         case OP_PLUS:
             for (size_t i = 0; i < b->n; i++)
@@ -399,7 +399,7 @@ static bool evaluate(batch *b, unsigned id) {
         case OP_CAST: z = a; break;
         default: return false;
         }
-        if (n->type.id == TEAL_INTEGER && (z < INT32_MIN || z > INT32_MAX)) return false;
+        if (n->type.id == AUK_INTEGER && (z < INT32_MIN || z > INT32_MAX)) return false;
         v->values[i] = z;
     }
     return true;
@@ -449,7 +449,7 @@ static bool assign_groups(batch *b) {
         const int64_t *values = b->v[b->key[0]]->data;
         for (size_t i = 0; i < b->n; i++) {
             size_t mask = 2 * m->capacity - 1;
-            size_t slot = teal_hash(values[i]) & mask;
+            size_t slot = auk_hash(values[i]) & mask;
             while (m->slots[slot]) {
                 const cell *v = m->groups[m->slots[slot] - 1].key;
                 if (!v->is_null && v->as.i == values[i]) break;
@@ -467,7 +467,7 @@ static bool assign_groups(batch *b) {
         const int64_t *a = b->v[b->key[0]]->data, *d = b->v[b->key[1]]->data;
         for (size_t i = 0; i < b->n; i++) {
             size_t mask = 2 * m->capacity - 1;
-            size_t slot = (teal_hash(a[i]) * 1000003u + teal_hash(d[i])) & mask;
+            size_t slot = (auk_hash(a[i]) * 1000003u + auk_hash(d[i])) & mask;
             while (m->slots[slot]) {
                 const cell *v = m->groups[m->slots[slot] - 1].key;
                 if (!v[0].is_null && !v[1].is_null && v[0].as.i == a[i] && v[1].as.i == d[i]) break;
@@ -546,7 +546,7 @@ static void select_rows(batch *b, const dc_condition *pred) {
                 if (test->op == OP_EQ || test->op == OP_NE) {
                     y = pred->bound_code;
                 } else {
-                    x = r_compare(dc_text(v->dict, (uint32_t)x), pred->bound, KIND(TEAL_TEXT));
+                    x = r_compare(dc_text(v->dict, (uint32_t)x), pred->bound, KIND(AUK_TEXT));
                     y = 0;
                 }
             } else y = pred->bound.as.i;
@@ -562,7 +562,7 @@ static void select_rows(batch *b, const dc_condition *pred) {
 
 static bool project(batch *b) {
     const stage *s = b->q->step;
-    const dc_vector *values[TEAL_FIELDS];
+    const dc_vector *values[AUK_FIELDS];
     for (unsigned j = 0; j < s->schema.count; ++j) values[j] = b->v[s->values[j]];
     size_t first = b->offset < b->n ? (size_t)b->offset : b->n;
     b->offset -= first;
@@ -640,7 +640,7 @@ static bool flush(batch *b) {
             if (!collect_distinct(b, j, n, v, grouped)) return false;
             continue;
         }
-        if (n->op != OP_COUNT && b->q->program->code[n->a].type.id == TEAL_DOUBLE) {
+        if (n->op != OP_COUNT && b->q->program->code[n->a].type.id == AUK_DOUBLE) {
             if (!reduce_real(b, base, v, n->op, grouped)) return false;
             continue;
         }
@@ -672,7 +672,7 @@ static bool flush(batch *b) {
                 t->sum += v->data[i];
             } else if (n->op != OP_COUNT && v->dict) {
                 cell x = dc_text(v->dict, (uint32_t)v->data[i]);
-                if (!t->count || r_compare(x, t->best, KIND(TEAL_TEXT)) == (n->op == OP_MIN ? -1 : 1)) t->best = x;
+                if (!t->count || r_compare(x, t->best, KIND(AUK_TEXT)) == (n->op == OP_MIN ? -1 : 1)) t->best = x;
             } else if (n->op != OP_COUNT) {
                 int64_t x = v->data[i];
                 if (!t->count || (n->op == OP_MIN ? x < t->best.as.i : x > t->best.as.i)) t->best.as.i = x;
@@ -696,7 +696,7 @@ static bool probe(batch *b, const uint16_t *rows, size_t count) {
         size_t n = 0;
         bool outer = b->q->step->outer;
         /* Check the entire block once before probing a dense directory. */
-        const teal_block *range = &col->index;
+        const auk_block *range = &col->index;
         if (!text && !range->has_null && range->has_key && (uint64_t)range->min - h->base < h->slots &&
             (uint64_t)range->max - h->base < h->slots) {
             for (size_t i = 0; i < count; ++i) {
@@ -1039,7 +1039,7 @@ static int compare_groups(const void *a, const void *b) {
         if (u.is_null != v.is_null) return u.is_null ? 1 : -1;
         if (u.is_null || u.as.i == v.as.i) continue;
         const dc_dictionary *d = x->dicts[j];
-        if (d) return r_compare(dc_text(d, (uint32_t)u.as.i), dc_text(d, (uint32_t)v.as.i), KIND(TEAL_TEXT));
+        if (d) return r_compare(dc_text(d, (uint32_t)u.as.i), dc_text(d, (uint32_t)v.as.i), KIND(AUK_TEXT));
         return u.as.i < v.as.i ? -1 : 1;
     }
     return 0;
@@ -1069,7 +1069,7 @@ static int rank_column(const batch *b) {
     return s->order[0].index;
 }
 
-static teal_status finish(batch *b) {
+static auk_status finish(batch *b) {
     const batch_query *q = b->q;
     grouping *m = &b->map;
     bool grouped = q->step->ngroup != 0;
@@ -1108,12 +1108,12 @@ static teal_status finish(batch *b) {
             if (!r_top_candidate(q->output, row, 1)) continue;
         }
         if (b->dependent && !dc_chain_restore(b->chain, q->fields[q->step->groups[0]].as.i, q->fields))
-            return TEAL_INCOMPATIBLE;
+            return AUK_INCOMPATIBLE;
         for (unsigned j = 0; j < b->nout; j++)
             q->totals[b->outputs[j]] = m->states[index * b->nagg + b->accumulator[j]];
         TRY(q->project(q->context));
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* A directly grouped, ascending integer column needs just one live
@@ -1137,7 +1137,7 @@ static bool ordered_key(const batch *b) {
     return dc_sorted_blocks(q->left, s->groups[0]) != 0;
 }
 
-static teal_status ordered_groups(const batch *b) {
+static auk_status ordered_groups(const batch *b) {
     const batch_query *q = b->q;
     unsigned key = q->step->groups[0];
     bool started = false;
@@ -1161,7 +1161,7 @@ static teal_status ordered_groups(const batch *b) {
             }
         }
     }
-    return started ? q->project(q->context) : TEAL_OK;
+    return started ? q->project(q->context) : AUK_OK;
 }
 
 /* A count grouped by the ordered probe key can reduce the build side
@@ -1186,7 +1186,7 @@ static void *count_matches(void *arg) {
         size_t first = pos;
         pos += block->count;
         if (first < job->first) continue;
-        uint8_t keep[TEAL_DEFAULT_BLOCK_ROWS];
+        uint8_t keep[AUK_DEFAULT_BLOCK_ROWS];
         bool packed = dc_like_block(job->guard, right, block, keep);
         const dc_column *key = block->columns + job->q->step->rkey;
         for (size_t i = 0; i < block->count; i++) {
@@ -1204,37 +1204,37 @@ static void *count_matches(void *arg) {
     return NULL;
 }
 
-static teal_status count_join(batch *b, bool *handled) {
+static auk_status count_join(batch *b, bool *handled) {
     const batch_query *q = b->q;
     const stage *s = q->step;
     if (!q->right || s->ngroup != 1 || q->options->group[0] || s->groups[0] != s->lkey || s->filter ||
         b->nagg != 1 || q->right->n >= UINT32_MAX || q->left->n >= UINT32_MAX ||
         !integral(q->left->types[s->lkey]) || !integral(q->right->types[s->rkey]))
-        return TEAL_OK;
+        return AUK_OK;
     unsigned id = b->aggregates[0];
     const ins *agg = q->program->code + id, *field = q->program->code + agg->a;
     if (agg->op != OP_COUNT || agg->val || (agg->a && field->op != OP_FIELD) ||
         !dc_sorted_blocks(q->left, s->lkey))
-        return TEAL_OK;
+        return AUK_OK;
     int value = agg->a ? (int)field->val - q->left->width : -1;
-    if (agg->a && value < 0 && field->val != s->lkey) return TEAL_OK;
+    if (agg->a && value < 0 && field->val != s->lkey) return AUK_OK;
     uint64_t base = (uint64_t)q->left->first->columns[s->lkey].index.min;
     uint64_t span = (uint64_t)q->left->last->columns[s->lkey].index.max - base;
-    if (span > 3 * q->left->n) return TEAL_OK;
+    if (span > 3 * q->left->n) return AUK_OK;
     dc_guard guard;
     guard.root = 0;
     if (q->right_filter) {
         input_filter f = {q->program, NULL, q->args, q->right_filter, NULL};
         dc_prepare_guard(&guard, &f, 0, q->right);
-        if (!guard.exact) return TEAL_OK;
+        if (!guard.exact) return AUK_OK;
     }
     unsigned n = q->workers > 1 && q->right->n >= 65536 ? q->workers : 1;
     size_t slots = span + 1, bytes = slots * sizeof(count_pair);
     size_t available = r_available(q->work) / 2;
-    if (bytes > available) return TEAL_OK;
+    if (bytes > available) return AUK_OK;
     if (n > available / bytes) n = (unsigned)(available / bytes);
     count_pair *counts = r_reserve(q->work, n * bytes);
-    if (!counts) return TEAL_OK;
+    if (!counts) return AUK_OK;
     count_task jobs[R_WORKERS];
     for (unsigned j = 0; j < n; j++)
         jobs[j] = (count_task){counts + j * slots,        q,     &guard, q->right->n * j / n,
@@ -1246,7 +1246,7 @@ static teal_status count_join(batch *b, bool *handled) {
             counts[i].valid += jobs[j].counts[i].valid;
         }
     bool active = false;
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     cell *key = q->fields + s->lkey;
     total *state = q->totals + id;
     for (const dc_block *block = q->left->first; block && !rc; block = block->next) {
@@ -1262,7 +1262,7 @@ static teal_status count_join(batch *b, bool *handled) {
             }
             int64_t add = !pair.matches && value < 0 ? 1 : pair.valid;
             if (__builtin_add_overflow(state->count, add, &state->count)) {
-                rc = TEAL_OVERFLOW;
+                rc = AUK_OVERFLOW;
                 break;
             }
         }
@@ -1276,15 +1276,15 @@ static teal_status count_join(batch *b, bool *handled) {
     return rc;
 }
 
-teal_status dc_batch(const batch_query *q, bool *handled) {
+auk_status dc_batch(const batch_query *q, bool *handled) {
     for (unsigned i = 1; i <= q->program->nodes; ++i) {
         dtype t = q->program->code[i].type;
-        if (r_wide_decimal(t) || t.id >= TEAL_TIME) return TEAL_OK;
+        if (r_wide_decimal(t) || t.id >= AUK_TIME) return AUK_OK;
     }
     int column;
-    if (dc_aggregate_mask(q->filter, &column)) return TEAL_OK;
+    if (dc_aggregate_mask(q->filter, &column)) return AUK_OK;
     batch b = {.q = q, .offset = q->skip, .remaining = q->limit};
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     dc_order *order = q->sink && (q->step->norder || q->program->window_count) ? q->sink->order : NULL;
     b.order = order;
     if (order) dc_order_begin(order, q);

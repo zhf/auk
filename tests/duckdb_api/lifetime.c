@@ -1,5 +1,5 @@
-/* Additional Teal-specific lifetime, error and concurrency checks. */
-#include <teal_duckdb.h>
+/* Additional Auk-specific lifetime, error and concurrency checks. */
+#include <auk_duckdb.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,10 +232,10 @@ static void threads(duckdb_database db) {
 
 static void files(duckdb_connection c) {
     char *error = NULL;
-    OK(teal_duckdb_register_file(c, "sales", "examples/sales.csv",
+    OK(auk_duckdb_register_file(c, "sales", "examples/sales.csv",
                                  "bigint,bigint,date,decimal(12,2),bigint", &error));
     CHECK(!error);
-    ERR(teal_duckdb_register_file(c, "sales", "examples/sales.csv",
+    ERR(auk_duckdb_register_file(c, "sales", "examples/sales.csv",
                                   "bigint,bigint,date,decimal(12,2),bigint", &error));
     CHECK(error && *error);
     duckdb_free(error);
@@ -339,10 +339,10 @@ static void file_databases(char **paths) {
     OK(duckdb_open(NULL, &db));
     duckdb_connection c;
     OK(duckdb_connect(db, &c));
-    ERR(teal_duckdb_register_file(c, "events", paths[2], NULL, &err));
+    ERR(auk_duckdb_register_file(c, "events", paths[2], NULL, &err));
     CHECK(err);
     duckdb_free(err);
-    OK(teal_duckdb_register_file(c, "events", paths[0], NULL, &err));
+    OK(auk_duckdb_register_file(c, "events", paths[0], NULL, &err));
     duckdb_disconnect(&c);
     duckdb_close(&db);
 }
@@ -404,8 +404,8 @@ static void file_import(const char *valid, const char *bad) {
     duckdb_destroy_config(&config);
     OK(duckdb_connect(db, &c));
     const char *schema = "integer,text,date,decimal(8,2),boolean";
-    OK(teal_duckdb_register_file(c, "raw_input", valid, schema, NULL));
-    OK(teal_duckdb_register_file(c, "bad_input", bad, schema, NULL));
+    OK(auk_duckdb_register_file(c, "raw_input", valid, schema, NULL));
+    OK(auk_duckdb_register_file(c, "bad_input", bad, schema, NULL));
     duckdb_result r;
     /* A late error in an unselected field must reject the whole load.
      * Retrying the same table name must not leak the resident budget. */
@@ -440,14 +440,14 @@ static void parallel_import(const char *bulk, const char *bad, const char *split
     duckdb_connection c = NULL;
     OK(duckdb_create_config(&config));
     OK(duckdb_set_config(config, "memory_limit", "8MiB"));
-    OK(duckdb_set_config(config, "teal_workers", "4"));
+    OK(duckdb_set_config(config, "auk_workers", "4"));
     OK(duckdb_open_ext(NULL, &db, config, NULL));
     duckdb_destroy_config(&config);
     OK(duckdb_connect(db, &c));
     const char *schema = "integer,text,text,decimal(8,2)";
-    OK(teal_duckdb_register_file(c, "src", bulk, schema, NULL));
-    OK(teal_duckdb_register_file(c, "broken", bad, schema, NULL));
-    OK(teal_duckdb_register_file(c, "wrapped", split, "integer,text", NULL));
+    OK(auk_duckdb_register_file(c, "src", bulk, schema, NULL));
+    OK(auk_duckdb_register_file(c, "broken", bad, schema, NULL));
+    OK(auk_duckdb_register_file(c, "wrapped", split, "integer,text", NULL));
     duckdb_result r;
     for (int i = 0; i < 3; i++) {
         ERR(duckdb_query(c, "CREATE TABLE items AS SELECT detail,label,id FROM broken", &r));
@@ -543,11 +543,11 @@ static void parallel_import(const char *bulk, const char *bad, const char *split
      * or resident charge may survive the failed statement. */
     OK(duckdb_create_config(&config));
     OK(duckdb_set_config(config, "memory_limit", "640KiB"));
-    OK(duckdb_set_config(config, "teal_workers", "2"));
+    OK(duckdb_set_config(config, "auk_workers", "2"));
     OK(duckdb_open_ext(NULL, &db, config, NULL));
     duckdb_destroy_config(&config);
     OK(duckdb_connect(db, &c));
-    OK(teal_duckdb_register_file(c, "src", bulk, schema, NULL));
+    OK(auk_duckdb_register_file(c, "src", bulk, schema, NULL));
     ERR(duckdb_query(c, "CREATE TABLE items AS SELECT * FROM src", &r));
     duckdb_destroy_result(&r);
     OK(duckdb_query(c, "CREATE TABLE items AS SELECT id FROM src", NULL));
@@ -563,11 +563,11 @@ static void mixed_widths(const char *path) {
     duckdb_connection c = NULL;
     duckdb_config config = NULL;
     OK(duckdb_create_config(&config));
-    OK(duckdb_set_config(config, "teal_workers", "4"));
+    OK(duckdb_set_config(config, "auk_workers", "4"));
     OK(duckdb_open_ext(NULL, &db, config, NULL));
     duckdb_destroy_config(&config);
     OK(duckdb_connect(db, &c));
-    OK(teal_duckdb_register_file(c, "src", path, "bigint,bigint,decimal(15,2),text,text,date", NULL));
+    OK(auk_duckdb_register_file(c, "src", path, "bigint,bigint,decimal(15,2),text,text,date", NULL));
     OK(duckdb_query(c, "CREATE TABLE t AS SELECT id,num,price,tag,placed FROM src", NULL));
     OK(duckdb_query(c, "CREATE TABLE labels AS SELECT id,detail FROM src", NULL));
     duckdb_result r;
@@ -674,6 +674,6 @@ int main(int argc, char **argv) {
     duckdb_disconnect(&a);
     duckdb_close(&db);
     duckdb_destroy_result(&r);
-    printf("Teal adapter lifetime and error tests passed (%u assertions)\n", checks);
+    printf("Auk adapter lifetime and error tests passed (%u assertions)\n", checks);
     return 0;
 }

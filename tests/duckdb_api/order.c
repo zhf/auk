@@ -155,6 +155,6 @@ int main(void) {
     CHECK(dc_conn(c)->db->memory.used == 0);
     duckdb_disconnect(&c);
     duckdb_close(&db);
-    printf("Teal adaptive text and order tests passed (%u assertions)\n", checks);
+    printf("Auk adaptive text and order tests passed (%u assertions)\n", checks);
     return 0;
 }

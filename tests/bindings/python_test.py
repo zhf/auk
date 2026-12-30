@@ -10,7 +10,7 @@ import weakref
 
 if len(sys.argv) > 1 and sys.argv[1] == "reference-first":
     import duckdb
-import tealdb
+import aukdb
 
 if len(sys.argv) > 1:
     import duckdb
@@ -41,14 +41,14 @@ if len(sys.argv) > 1:
     with duckdb.connect() as ref:
         workload(ref, ref.cursor())
 
-with tealdb.Database() as db, db.connect() as a, db.connect() as b:
+with aukdb.Database() as db, db.connect() as a, db.connect() as b:
     workload(a, b)
     with a.cursor() as cursor:
         cursor.execute("SELECT id AS k, balance AS k FROM accounts ORDER BY id")
         assert [f[:2] for f in cursor.description] == [("k", "INTEGER"), ("k", "BIGINT")]
         assert cursor.fetchone() == (1, 83)
         assert cursor.fetchmany(10) == [(2, 67)] and cursor.fetchone() is None
-    expect(tealdb.OperationalError, cursor.fetchall)
+    expect(aukdb.OperationalError, cursor.fetchall)
 
     with a.prepare(
         "UPDATE accounts SET balance=balance+$delta WHERE id=$target RETURNING balance"
@@ -61,9 +61,9 @@ with tealdb.Database() as db, db.connect() as a, db.connect() as b:
         except LookupError:
             pass
         assert stmt.execute({"delta": 0, "target": 1}).fetchone() == (83,)
-        expect(tealdb.ProgrammingError, lambda: stmt.execute({"delta": 0, "missing": 1}))
+        expect(aukdb.ProgrammingError, lambda: stmt.execute({"delta": 0, "missing": 1}))
         assert stmt.execute([1, 1]).fetchall() == [(84,)]
-    expect(tealdb.OperationalError, lambda: stmt.execute([1, 2]))
+    expect(aukdb.OperationalError, lambda: stmt.execute([1, 2]))
 
     values = [
         None,
@@ -72,7 +72,7 @@ with tealdb.Database() as db, db.connect() as a, db.connect() as b:
         2**127 - 1,
         2**53 + 1,
         0.125,
-        "Teal 🦆",
+        "Auk 🦆",
         "",
         date(1969, 12, 31),
         datetime(2000, 2, 29, 1, 2, 3, 456789),
@@ -83,12 +83,12 @@ with tealdb.Database() as db, db.connect() as a, db.connect() as b:
     for v in values:
         got = a.execute("SELECT ? AS value", [v]).fetchone()[0]
         assert got == v and type(got) is type(v), (got, v)
-    expect(tealdb.DataError, lambda: a.execute("SELECT ?", [2**127]))
-    expect(tealdb.DataError, lambda: a.execute("SELECT ?", [float("nan")]))
+    expect(aukdb.DataError, lambda: a.execute("SELECT ?", [2**127]))
+    expect(aukdb.DataError, lambda: a.execute("SELECT ?", [float("nan")]))
     expect(ValueError, lambda: a.execute("SELECT ?", ["x\0y"]))
-    expect(tealdb.ProgrammingError, lambda: a.execute("SELECT x_missing FROM accounts"))
-    expect(tealdb.ProgrammingError, lambda: a.execute("SELECT ?+?", [2]))
-    expect(tealdb.DataError, lambda: a.execute("SELECT 'bad'::INTEGER"))
+    expect(aukdb.ProgrammingError, lambda: a.execute("SELECT x_missing FROM accounts"))
+    expect(aukdb.ProgrammingError, lambda: a.execute("SELECT ?+?", [2]))
+    expect(aukdb.DataError, lambda: a.execute("SELECT 'bad'::INTEGER"))
     a.execute("CREATE TABLE values_table(i BIGINT)")
     a.executemany("INSERT INTO values_table VALUES (?)", ((i,) for i in range(3000)))
     assert a.rowcount == 3000
@@ -114,13 +114,13 @@ with tealdb.Database() as db, db.connect() as a, db.connect() as b:
 
 # A concurrent close must wait until a running query releases its handle.
 for _ in range(10):
-    conn = tealdb.connect()
+    conn = aukdb.connect()
     errors = []
 
     def query():
         try:
             conn.execute("SELECT SUM(i) FROM range(100000) t(i)")
-        except tealdb.OperationalError as exc:
+        except aukdb.OperationalError as exc:
             if exc.code != 21:
                 errors.append(exc)
         except BaseException as exc:
@@ -136,9 +136,9 @@ print("Python binding checks passed", sys.argv[1:])
 import tempfile
 
 with tempfile.TemporaryDirectory() as temporary:
-    path = Path(temporary) / "db.tdb"
+    path = Path(temporary) / "db.aukdb"
     huge = Decimal("999999999999999999999999999999999999.99")
-    with tealdb.connect(path) as c:
+    with aukdb.connect(path) as c:
         c.execute("CREATE TABLE records(k INTEGER, price DECIMAL(38,2), label VARCHAR)")
         with c.transaction():
             c.execute("INSERT INTO records VALUES (?, ?, ?)", [1, huge, "α"])
@@ -146,9 +146,9 @@ with tempfile.TemporaryDirectory() as temporary:
         c.execute("CREATE MACRO triple(x) AS x*3")
         c.begin()
         c.execute("DELETE FROM records")
-    with tealdb.connect(path, read_only=True) as c:
+    with aukdb.connect(path, read_only=True) as c:
         assert c.execute("SELECT triple(k),price,label FROM records ORDER BY k").fetchall() == [
             (3, huge, "α"),
             (6, None, ""),
         ]
-        expect(tealdb.Error, lambda: c.execute("DELETE FROM records"))
+        expect(aukdb.Error, lambda: c.execute("DELETE FROM records"))

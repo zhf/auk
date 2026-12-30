@@ -34,19 +34,19 @@ static void compare(duckdb_connection c, const char *sql, bool direct, size_t bu
     dc_statement *s = dc_stmt(p);
     duckdb_result a[2] = {0};
     for (int j = 0; j < 2; j++) {
-        teal_run_options opt = {.no_prune = j != 0, .max_bytes = j ? 0 : budget};
+        auk_run_options opt = {.no_prune = j != 0, .max_bytes = j ? 0 : budget};
         column_sink sink = {.stmt = s};
-        teal_output *out = NULL;
-        teal_status rc = r_run_into(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL, &sink);
+        auk_output *out = NULL;
+        auk_status rc = r_run_into(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL, &sink);
         if (rc)
-            fprintf(stderr, "mode %d: %s\n", j, teal_status_string(rc));
+            fprintf(stderr, "mode %d: %s\n", j, auk_status_string(rc));
         CHECK(!rc);
         CHECK((sink.result.internal_data != NULL) == (direct && !j));
         if (sink.result.internal_data)
             a[j] = sink.result;
         else
             CHECK(!dc_result(a + j, s, out, 0));
-        teal_output_destroy(out);
+        auk_output_destroy(out);
     }
     duckdb_destroy_prepare(&p);
     CHECK(duckdb_column_count(a) == duckdb_column_count(a + 1));
@@ -294,6 +294,6 @@ int main(void) {
         CHECK(!memcmp(duckdb_string_t_data(strings + i), word, strlen(word)));
     }
     duckdb_destroy_data_chunk(&chunk);
-    printf("Teal dictionary and text batch tests passed (%u assertions)\n", checks);
+    printf("Auk dictionary and text batch tests passed (%u assertions)\n", checks);
     return 0;
 }

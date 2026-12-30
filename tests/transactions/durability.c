@@ -14,7 +14,7 @@ static bool seen;
         }                                                                                              \
     } while (0)
 
-int teal_storage_fault(const char *point) {
+int auk_storage_fault(const char *point) {
     if (fault && !strcmp(fault, point) && !--occurrence) {
         seen = true;
         if (kill_at)

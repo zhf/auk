@@ -48,24 +48,29 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
     if language == "python":
         version = (folder / "VERSION").read_text().strip()
         abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
-        (wheel,) = (root / "packages").glob(f"tealdb-{version}-{abi}-{abi}-*{platform.machine()}.whl")
+        (wheel,) = (root / "packages").glob(f"aukdb-{version}-{abi}-{abi}-*{platform.machine()}.whl")
         python = install_wheel(wheel)
-        (package,) = (tmp / "env/lib").glob("python*/site-packages/tealdb")
+        run(python, "-I", "-c",
+            "from importlib.metadata import metadata; m = metadata('aukdb'); "
+            "assert m['Name'] == 'aukdb' and m['Home-page'] == 'https://aukdb.com'")
+        (package,) = (tmp / "env/lib").glob("python*/site-packages/aukdb")
         symbols(next(package.glob("_native*.so")))
         run(python, "-I", "-X", "dev", here / "python_test.py")
-        if ref := env.get("TEAL_PYTHON_REFERENCE"):
+        if ref := env.get("AUK_PYTHON_REFERENCE"):
             env["PYTHONPATH"] = str(package.parent)
-            for order in ("reference-first", "teal-first"):
+            for order in ("reference-first", "auk-first"):
                 run(Path(ref).absolute(), "-B", here / "python_test.py", order)
     elif language == "node":
         import json
 
         version = json.loads((folder / "package.json").read_text())["version"]
-        package = root / "packages" / f"tealdb-{version}.tgz"
+        package = root / "packages" / f"aukdb-{version}.tgz"
         run("npm", "install", "--offline", "--no-fund", "--no-audit", "--no-package-lock", package)
         for name in ("node_test.js", "workload.json", "consumer.ts"):
             shutil.copy2(here / name, tmp)
-        symbols(tmp / "node_modules/tealdb/teal.node")
+        installed = json.loads((tmp / "node_modules/aukdb/package.json").read_text())
+        assert installed["name"] == "aukdb" and installed["homepage"] == "https://aukdb.com"
+        symbols(tmp / "node_modules/aukdb/auk.node")
         run("node", "--expose-gc", "node_test.js")
         if shutil.which("tsc"):
             run(
@@ -78,9 +83,9 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
                 "commonjs",
                 "consumer.ts",
             )
-        if ref := env.get("TEAL_NODE_REFERENCE"):
+        if ref := env.get("AUK_NODE_REFERENCE"):
             env["NODE_PATH"] = str(Path(ref).resolve())
-            for order in ("reference-first", "teal-first"):
+            for order in ("reference-first", "auk-first"):
                 run("node", "--expose-gc", "node_test.js", order)
     elif language == "cross":
         py = (root / "bindings/python/VERSION").read_text().strip()
@@ -88,8 +93,11 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
 
         node = json.loads((root / "bindings/node/package.json").read_text())["version"]
         abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
-        (wheel,) = (root / "packages").glob(f"tealdb-{py}-{abi}-{abi}-*{platform.machine()}.whl")
+        (wheel,) = (root / "packages").glob(f"aukdb-{py}-{abi}-{abi}-*{platform.machine()}.whl")
         python = install_wheel(wheel)
+        run(python, "-I", "-c",
+            "from importlib.metadata import metadata; m = metadata('aukdb'); "
+            "assert m['Name'] == 'aukdb' and m['Home-page'] == 'https://aukdb.com'")
         run(
             "npm",
             "install",
@@ -97,7 +105,7 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "--no-fund",
             "--no-audit",
             "--no-package-lock",
-            root / "packages" / f"tealdb-{node}.tgz",
+            root / "packages" / f"aukdb-{node}.tgz",
         )
         shutil.copy2(here / "cross.js", tmp)
         run(python, "-B", here / "cross.py", Path(sys.argv[3]).resolve())

@@ -26,7 +26,7 @@ static void exec_sql(duckdb_connection conn, const char *sql) {
     duckdb_destroy_result(&r);
 }
 
-enum { BLOCK = TEAL_DEFAULT_BLOCK_ROWS, ROWS = BLOCK * 3 + 17 };
+enum { BLOCK = AUK_DEFAULT_BLOCK_ROWS, ROWS = BLOCK * 3 + 17 };
 typedef struct {
     int64_t key, value;
     bool null_key, null_value;
@@ -60,7 +60,7 @@ static void populate(duckdb_connection conn) {
     duckdb_destroy_prepare(&p);
 }
 
-static void compare(duckdb_connection conn, const teal_program *p, int64_t lo, int64_t hi,
+static void compare(duckdb_connection conn, const auk_program *p, int64_t lo, int64_t hi,
                     bool null_lo) {
     int64_t sum = 0, count = 0, valid = 0, min = INT64_MAX, max = INT64_MIN;
     size_t scanned = 0, skipped = 0;
@@ -95,14 +95,14 @@ static void compare(duckdb_connection conn, const teal_program *p, int64_t lo, i
     }
     cell args[] = {{.as.i = lo, .is_null = null_lo}, {.as.i = hi}};
     for (int prune = 0; prune <= 1; prune++) {
-        teal_run_options options = {.no_prune = !prune};
-        teal_output *out = NULL;
-        CHECK(!teal_run(dc_conn(conn)->db->catalog, p, args, 2, &options, &out, NULL));
-        teal_run_stats stats = teal_output_stats(out);
+        auk_run_options options = {.no_prune = !prune};
+        auk_output *out = NULL;
+        CHECK(!auk_run(dc_conn(conn)->db->catalog, p, args, 2, &options, &out, NULL));
+        auk_run_stats stats = auk_output_stats(out);
         CHECK(stats.scanned == (prune ? scanned : ROWS));
         CHECK(stats.skipped == (prune ? skipped : 0));
         const cell *row;
-        CHECK(!teal_output_next(out, &row) && row);
+        CHECK(!auk_output_next(out, &row) && row);
         CHECK(!row[0].is_null && row[0].as.i == count);
         CHECK(!row[1].is_null && row[1].as.i == valid);
         for (int j = 2; j < 6; j++)
@@ -113,8 +113,8 @@ static void compare(duckdb_connection conn, const teal_program *p, int64_t lo, i
             CHECK(row[4].as.i == max);
             CHECK(row[5].as.real == (double)sum / valid);
         }
-        CHECK(!teal_output_next(out, &row) && !row);
-        teal_output_destroy(out);
+        CHECK(!auk_output_next(out, &row) && !row);
+        auk_output_destroy(out);
     }
 }
 
@@ -336,6 +336,6 @@ int main(void) {
     CHECK(!dc_conn(conn)->db->memory.used);
     duckdb_disconnect(&conn);
     duckdb_close(&db);
-    printf("Teal adapter column tests passed (%u assertions)\n", checks);
+    printf("Auk adapter column tests passed (%u assertions)\n", checks);
     return 0;
 }

@@ -93,7 +93,7 @@ def worker(provider, client, samples, first, last, memory, workers="1"):
     driver = c.CDLL(client)
     driver.run_tpch.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int, c.c_char_p, c.c_int, c.c_char_p]
     driver.run_tpch.restype = c.c_int
-    reg = None if reference else lib.teal_duckdb_register_file
+    reg = None if reference else lib.auk_duckdb_register_file
     return driver.run_tpch(reg, int(samples), int(first), int(last), memory.encode(), defaults, workers.encode())
 
 
@@ -235,26 +235,26 @@ def compare(args):
         check=True,
     )
     providers = ["duckdb"]
-    if args.teal_build != "ftlc":
-        providers.append("teal")
-    if args.teal_build != "shared":
+    if args.auk_build != "ftlc":
+        providers.append("auk")
+    if args.auk_build != "shared":
         providers.append("ftlc")
-    libraries = {"duckdb": "duckdb", "teal": library}
+    libraries = {"duckdb": "duckdb", "auk": library}
     if args.duckdb_default:
         providers.append("duckdb-default")
         libraries["duckdb-default"] = "duckdb-default"
-    if baseline := os.getenv("TEAL_BASELINE_LIB"):
+    if baseline := os.getenv("AUK_BASELINE_LIB"):
         libraries["baseline"] = Path(baseline).resolve(strict=True)
         providers.append("baseline")
     if args.no_prune:
         providers.append("unpruned")
     parallel = {}
-    limit = args.matched_workers or args.teal_workers
+    limit = args.matched_workers or args.auk_workers
     if args.matched_workers:
         parallel = {f"{name}-{limit}": name for name in providers}
         providers = list(parallel)
     elif limit > 1:
-        parallel = {f"{name}-{limit}": name for name in providers if name in ("teal", "ftlc")}
+        parallel = {f"{name}-{limit}": name for name in providers if name in ("auk", "ftlc")}
         providers.extend(parallel)
     reference_rows = {}
     phases = []
@@ -372,14 +372,14 @@ def main():
     parser.add_argument("--memory", default="2048MiB")
     parser.add_argument("--no-prune", action="store_true")
     limits = parser.add_mutually_exclusive_group()
-    limits.add_argument("--teal-workers", type=int, choices=range(1, 17), default=1,
-                        help="also run Teal with this many workers for eligible aggregates")
+    limits.add_argument("--auk-workers", type=int, choices=range(1, 17), default=1,
+                        help="also run Auk with this many workers for eligible aggregates")
     limits.add_argument("--matched-workers", type=int, choices=range(1, 17),
-                        help="use the same thread cap for DuckDB and Teal")
+                        help="use the same thread cap for DuckDB and Auk")
     parser.add_argument("--duckdb-default", action="store_true",
                         help="also run DuckDB with its default thread count")
-    parser.add_argument("--teal-build", choices=("both", "shared", "ftlc"), default="both",
-                        help="select the optimized Teal build(s) to compare")
+    parser.add_argument("--auk-build", choices=("both", "shared", "ftlc"), default="both",
+                        help="select the optimized Auk build(s) to compare")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
     if args.install:

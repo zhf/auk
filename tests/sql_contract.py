@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teal M1 black-box tests. The reference uses exact Python integers."""
+"""Auk M1 black-box tests. The reference uses exact Python integers."""
 import argparse
 import random
 import subprocess
@@ -103,17 +103,17 @@ def main():
     parser.add_argument("binary", nargs="?", type=Path)
     args = parser.parse_args()
     if args.self_test == bool(args.binary):
-        parser.error("supply either --self-test or a path to the Teal executable")
+        parser.error("supply either --self-test or a path to the Auk executable")
     suite = list(cases())
     if args.self_test:
-        print(f"Generated {len(suite)} cases and verified known answers. No Teal queries ran.")
+        print(f"Generated {len(suite)} cases and verified known answers. No Auk queries ran.")
         return
     exe = str(args.binary.resolve(strict=True))
     with tempfile.TemporaryDirectory() as tmp:
         for case in suite:
             for no_prune in (False, True):
                 check(exe, Path(tmp) / "events data.csv", case, no_prune)
-    print(f"Passed {2 * len(suite)} Teal CLI checks across both pruning modes.")
+    print(f"Passed {2 * len(suite)} Auk CLI checks across both pruning modes.")
 
 
 if __name__ == "__main__":

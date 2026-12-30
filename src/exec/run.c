@@ -11,44 +11,44 @@ static void init_stage(context *c, execution *x, unsigned i) {
     c->on = x->p->joins + i;
 }
 
-static teal_status run_forward(execution *, unsigned, context *, row_store *, visitor, void *, const scan_filter *,
+static auk_status run_forward(execution *, unsigned, context *, row_store *, visitor, void *, const scan_filter *,
                                const context *);
-teal_status r_run_once(execution *x, unsigned i, context *parent, row_store *out) {
+auk_status r_run_once(execution *x, unsigned i, context *parent, row_store *out) {
     return run_forward(x, i, parent, out, NULL, NULL, NULL, NULL);
 }
 
 /* Resolve fields before entering the recursive evaluator. Correlated
  * comparisons often read only a local field and a field in the outer row. */
-static teal_status eval_expr(context *, int, cell *);
-static teal_status eval(context *c, int id, cell *out) {
-    const teal_program *p = c->x->p;
+static auk_status eval_expr(context *, int, cell *);
+static auk_status eval(context *c, int id, cell *out) {
+    const auk_program *p = c->x->p;
     const ins *n = p->code + id;
     switch (n->op) {
-    case OP_FIELD: *out = c->fields[n->val]; return TEAL_OK;
+    case OP_FIELD: *out = c->fields[n->val]; return AUK_OK;
     case OP_OUTER:
-        if (!c->outer) return TEAL_INCOMPATIBLE;
+        if (!c->outer) return AUK_INCOMPATIBLE;
         *out = c->outer[n->val];
-        return TEAL_OK;
+        return AUK_OK;
     default: return eval_expr(c, id, out);
     }
 }
 
 /* All stage dependencies point backwards. Delay execution for subqueries
  * in conditional arms, then share the materialized rows within this call. */
-teal_status r_materialize(execution *x, unsigned i, const context *groups) {
+auk_status r_materialize(execution *x, unsigned i, const context *groups) {
     if (!x->ready[i]) {
         TRY(run_forward(x, i, NULL, x->results + i, NULL, NULL, NULL, groups));
         x->ready[i] = true;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status flush_inputs(context *c) {
+static auk_status flush_inputs(context *c) {
     TRY(r_flush(c->out));
     TRY(r_flush(&c->pending));
     TRY(r_flush(&c->groups));
     for (int i = c->s->lo; i < c->s->hi; i++)
         if (c->totals[i].unique) TRY(r_flush(c->totals[i].unique));
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* A scalar result can outlive a spilled read window or a correlated
@@ -61,19 +61,19 @@ void r_release_held(context *c) {
         *v = (cell){0};
     }
 }
-static teal_status hold(context *c, int id, cell *v) {
+static auk_status hold(context *c, int id, cell *v) {
     workspace *w = c->x->work;
     if (v->length + 1 > r_available(w) && w->spill) TRY(flush_inputs(c));
-    if (v->length + 1 > r_available(w)) return TEAL_RESOURCE_LIMIT;
+    if (v->length + 1 > r_available(w)) return AUK_RESOURCE_LIMIT;
     char *copy = malloc(v->length + 1);
-    if (!copy) return TEAL_NO_MEMORY;
+    if (!copy) return AUK_NO_MEMORY;
     memcpy(copy, v->as.text, v->length);
     copy[v->length] = 0;
     v->as.text = copy;
     c->held[id] = *v;
     c->live[c->nlive++] = (uint16_t)id;
     r_charge(w, v->length + 1);
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* Reuse an immutable intermediate for equality probes. Index physical
  * positions only when they are exactly the rows a cursor would return.
@@ -86,7 +86,7 @@ void r_index_rows(correlation *idx, const row_store *s, int col, bool membership
     /* A compact range can use one bit per key. This set is local to
      * the execution, even when the consuming scan runs on workers. */
     if (membership) {
-        teal_block range = {0};
+        auk_block range = {0};
         for (size_t i = 0; i < s->n; i++) {
             cell v = s->list[i]->v[col];
             if (v.is_null) idx->has_null = true;
@@ -138,7 +138,7 @@ void r_index_rows(correlation *idx, const row_store *s, int col, bool membership
             idx->has_null = true;
             continue;
         }
-        size_t h = teal_bucket(v.as.i, slots - 1);
+        size_t h = auk_bucket(v.as.i, slots - 1);
         heads[slots + i - 1] = heads[h];
         heads[h] = (uint32_t)i;
     }
@@ -152,16 +152,16 @@ void r_index_rows(correlation *idx, const row_store *s, int col, bool membership
 static bool contains(const correlation *idx, const row_store *s, int64_t key) {
     if (idx->dense) return r_in_bitmap(idx, key);
     const uint32_t *heads = idx->data;
-    for (uint32_t i = heads[teal_bucket(key, idx->mask)]; i; i = heads[idx->mask + i])
+    for (uint32_t i = heads[auk_bucket(key, idx->mask)]; i; i = heads[idx->mask + i])
         if (s->list[i - 1]->v[0].as.i == key) return true;
     return false;
 }
 
-static teal_status indexed_match(context *, unsigned, bool, cell *, bool *);
-static teal_status read_subquery(context *c, int id, cell lhs, const row_store *store, cell *out) {
-    const teal_program *p = c->x->p;
+static auk_status indexed_match(context *, unsigned, bool, cell *, bool *);
+static auk_status read_subquery(context *c, int id, cell lhs, const row_store *store, cell *out) {
+    const auk_program *p = c->x->p;
     const ins *n = p->code + id;
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     row_iter it = {.store = store};
     bool saw_null = false;
     while (!rc) {
@@ -183,7 +183,7 @@ static teal_status read_subquery(context *c, int id, cell lhs, const row_store *
             if (!rc && row && !(p->features & R_SCALAR_FIRST)) {
                 if (c->x->error)
                     c->x->error->message = "More than one row returned by a subquery used as an expression";
-                rc = TEAL_SQL_ARGUMENT;
+                rc = AUK_SQL_ARGUMENT;
             }
             break;
         }
@@ -205,22 +205,22 @@ static teal_status read_subquery(context *c, int id, cell lhs, const row_store *
 
 /* Only a correlated fallback owns a temporary row store. The common
  * indexed and materialized cases need neither a new cursor nor a copy. */
-static teal_status correlated_rows(context *c, int id, cell lhs, cell *out) {
+static auk_status correlated_rows(context *c, int id, cell lhs, cell *out) {
     row_store temp = {0};
     unsigned index = (unsigned)c->x->p->code[id].val;
-    teal_status rc = r_run_once(c->x, index, c, &temp);
+    auk_status rc = r_run_once(c->x, index, c, &temp);
     if (!rc) rc = read_subquery(c, id, lhs, &temp, out);
     r_clean(&temp);
     return rc;
 }
 
-static teal_status subquery(context *c, int id, cell *out) {
+static auk_status subquery(context *c, int id, cell *out) {
     execution *x = c->x;
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     const ins *n = p->code + id;
     if (c->held[id].as.text) {
         *out = c->held[id];
-        return TEAL_OK;
+        return AUK_OK;
     }
     unsigned index = (unsigned)n->val;
     cell lhs = {0};
@@ -230,7 +230,7 @@ static teal_status subquery(context *c, int id, cell *out) {
     if (correlated && n->op != OP_IN && x->allow_indexes) {
         bool handled = false;
         TRY(indexed_match(c, index, n->op == OP_SCALAR, out, &handled));
-        if (handled) return !out->is_null && r_span(n->type) ? hold(c, id, out) : TEAL_OK;
+        if (handled) return !out->is_null && r_span(n->type) ? hold(c, id, out) : AUK_OK;
     }
 
     const row_store *store = x->shared[index];
@@ -243,7 +243,7 @@ static teal_status subquery(context *c, int id, cell *out) {
     }
     if (n->op == OP_SCALAR && !store->file && !store->skip && store->limit && store->n == 1) {
         *out = r_cell_at(store->list[0], 0, store->types[0]);
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (n->op == OP_IN && x->allow_indexes && range_integer(p->code[n->a].type) &&
         range_integer(store->types[0])) {
@@ -255,7 +255,7 @@ static teal_status subquery(context *c, int id, cell *out) {
         if (idx->data) {
             out->as.i = !lhs.is_null && contains(idx, store, lhs.as.i);
             out->is_null = lhs.is_null || (!out->as.i && idx->has_null);
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
     return read_subquery(c, id, lhs, store, out);
@@ -272,13 +272,13 @@ static bool matches_text(cell v, const char *text, uint32_t length) {
  * tests of the same simple value against literals, evaluate it once.
  * Preserve three-valued logic and never advance past a fallible arm. */
 static bool list_terms(context *c, unsigned id, uint16_t *head) {
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     const ins *n = p->code + id;
     if (n->op == OP_OR) return list_terms(c, n->b, head) && list_terms(c, n->a, head);
     if (n->op != OP_EQ || p->code[n->b].op != OP_LIT || p->code[n->b].missing) return false;
     const ins *a = p->code + n->a;
     if (a->op != OP_FIELD && !(a->op == OP_SUBSTRING && p->code[a->a].op == OP_FIELD)) return false;
-    if (a->type.id != TEAL_TEXT && !range_integer(a->type)) return false;
+    if (a->type.id != AUK_TEXT && !range_integer(a->type)) return false;
     if (!(range_integer(a->type) && range_integer(p->code[n->b].type)) && !r_same(a->type, p->code[n->b].type))
         return false;
     if (*head && !r_same_expr(p, p->code[*head].a, n->a)) return false;
@@ -287,8 +287,8 @@ static bool list_terms(context *c, unsigned id, uint16_t *head) {
     return true;
 }
 
-static teal_status eval_expr(context *c, int id, cell *out) {
-    const teal_program *p = c->x->p;
+static auk_status eval_expr(context *c, int id, cell *out) {
+    const auk_program *p = c->x->p;
     const ins *n = p->code + id;
     cell a = {0}, b = {0};
     *out = (cell){0};
@@ -304,17 +304,17 @@ static teal_status eval_expr(context *c, int id, cell *out) {
         TRY(eval(c, p->code[head].a, &a));
         if (a.is_null) {
             out->is_null = 1;
-            return TEAL_OK;
+            return AUK_OK;
         }
         for (unsigned i = head; i; i = c->next_test[i]) {
             const ins *literal = p->code + p->code[i].b;
-            if (value->type.id == TEAL_TEXT ? matches_text(a, p->literals + literal->val, literal->length)
+            if (value->type.id == AUK_TEXT ? matches_text(a, p->literals + literal->val, literal->length)
                                             : a.as.i == literal->val) {
                 out->as.i = 1;
                 break;
             }
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     case OP_CAST:
         if (!r_span(n->type) && p->code[n->a].op == OP_LIT) {
@@ -325,14 +325,14 @@ static teal_status eval_expr(context *c, int id, cell *out) {
                 c->folded[id] = true;
             }
             *out = c->held[id];
-            return TEAL_OK;
+            return AUK_OK;
         }
         break;
-    case OP_SERIES: return TEAL_INCOMPATIBLE; /* valid only as a scan input */
+    case OP_SERIES: return AUK_INCOMPATIBLE; /* valid only as a scan input */
     case OP_PARAM:
-    case OP_LIT: *out = r_value(p, c->x->args, n); return TEAL_OK;
+    case OP_LIT: *out = r_value(p, c->x->args, n); return AUK_OK;
     case OP_PARENT_AGG:
-        if (!c->parent) return TEAL_INCOMPATIBLE;
+        if (!c->parent) return AUK_INCOMPATIBLE;
         return eval(c->parent, (int)n->val, out);
     case OP_SCALAR:
     case OP_EXISTS:
@@ -360,7 +360,7 @@ static teal_status eval_expr(context *c, int id, cell *out) {
     if ((n->op == OP_AND || n->op == OP_OR) && !a.is_null &&
         (r_wide(a, p->code[n->a].type) != 0) == (n->op == OP_OR)) {
         out->as.i = n->op == OP_OR;
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (n->b) TRY(eval(c, n->b, &b));
     /* Same-scale integers, compact decimals and temporal values already
@@ -370,25 +370,25 @@ static teal_status eval_expr(context *c, int id, cell *out) {
         if (!r_span(left) && !r_real(left) && !r_span(right) && !r_real(right) && left.scale == right.scale) {
             out->is_null = a.is_null || b.is_null;
             if (!out->is_null) out->as.i = r_compare_int(n->op, a.as.i, b.as.i);
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
-    teal_status rc = r_eval_op(p, n, a, b, out, c->scratch[id]);
+    auk_status rc = r_eval_op(p, n, a, b, out, c->scratch[id]);
     if (rc && c->x->error) {
-        teal_error *e = c->x->error;
-        if (rc == TEAL_CONVERSION) {
+        auk_error *e = c->x->error;
+        if (rc == AUK_CONVERSION) {
             if (r_timestamp(n->type)) e->message = "invalid timestamp field format";
-            else if (n->type.id == TEAL_DATE) e->message = "invalid date field format";
-            else if (p->code[n->a].type.id == TEAL_TEXT) e->message = "Could not convert string to target type";
-            else if (p->code[n->a].type.id == TEAL_HUGEINT)
+            else if (n->type.id == AUK_DATE) e->message = "invalid date field format";
+            else if (p->code[n->a].type.id == AUK_TEXT) e->message = "Could not convert string to target type";
+            else if (p->code[n->a].type.id == AUK_HUGEINT)
                 e->message =
                     r_detail("Type INT128 with value %.*s outside target range", (int)a.length, a.as.text);
             else e->message = "value outside target range";
-        } else if (rc == TEAL_OVERFLOW) {
-            e->message = n->op == OP_MUL && n->type.id == TEAL_DECIMAL
+        } else if (rc == AUK_OVERFLOW) {
+            e->message = n->op == OP_MUL && n->type.id == AUK_DECIMAL
                              ? "Overflow in multiplication of DECIMAL values"
                              : "numeric expression overflow";
-        } else if (rc == TEAL_DIVIDE_BY_ZERO) e->message = "Division by zero";
+        } else if (rc == AUK_DIVIDE_BY_ZERO) e->message = "Division by zero";
     }
     return rc;
 }
@@ -408,9 +408,9 @@ void r_reset_totals(context *c) {
         *t = (total){0};
     }
 }
-static teal_status collect(context *c, total *partial) {
+static auk_status collect(context *c, total *partial) {
     r_release_held(c);
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     unsigned first = partial ? 0 : c->s->lo;
     unsigned end = partial ? c->map.count : c->s->hi;
     for (unsigned j = first; j < end; j++) {
@@ -438,30 +438,30 @@ static teal_status collect(context *c, total *partial) {
         }
         if (!t->unique) {
             row_store *set = calloc(1, sizeof(*set));
-            if (!set) return TEAL_NO_MEMORY;
+            if (!set) return AUK_NO_MEMORY;
             *set = (row_store){.work = c->x->work, .width = 1, .keys = 1, .distinct = true, .limit = UINT64_MAX};
             set->types[0] = type;
             t->unique = set;
             c->has_sets = true;
         }
-        teal_status rc = r_store_add(t->unique, &x);
-        if (rc == TEAL_RESOURCE_LIMIT && c->x->work->spill) {
+        auk_status rc = r_store_add(t->unique, &x);
+        if (rc == AUK_RESOURCE_LIMIT && c->x->work->spill) {
             TRY(flush_inputs(c));
             rc = r_store_add(t->unique, &x);
         }
         TRY(rc);
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status distinct_totals(context *c) {
+static auk_status distinct_totals(context *c) {
     c->has_sets = false;
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     for (int i = c->s->lo; i < c->s->hi; i++) {
         total *t = c->totals + i;
         if (!t->unique) continue;
         TRY(r_finish(t->unique));
         row_iter it = {.store = t->unique};
-        teal_status rc = TEAL_OK;
+        auk_status rc = AUK_OK;
         while (!rc) {
             const cell *row = NULL;
             rc = r_next(&it, &row);
@@ -474,7 +474,7 @@ static teal_status distinct_totals(context *c) {
         t->unique = NULL;
         TRY(rc);
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* Once the first group has evaluated HAVING in normal expression
  * order, an independent scalar has a stable value for this execution.
@@ -482,12 +482,12 @@ static teal_status distinct_totals(context *c) {
  * comparison domain after the normal final SUM range check. */
 static void bind_having(context *c) {
     c->having.tried = true;
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     const ins *test = p->code + c->s->having;
     if (test->op < OP_EQ || test->op > OP_GE) return;
     const ins *a = p->code + test->a, *b = p->code + test->b;
-    if (a->op != OP_SUM || a->type.id != TEAL_DECIMAL || r_wide_decimal(a->type) || r_wide_decimal(b->type) ||
-        (b->type.id != TEAL_DECIMAL && !range_integer(b->type)))
+    if (a->op != OP_SUM || a->type.id != AUK_DECIMAL || r_wide_decimal(a->type) || r_wide_decimal(b->type) ||
+        (b->type.id != AUK_DECIMAL && !range_integer(b->type)))
         return;
     cell bound;
     if (b->op == OP_SCALAR && !p->options[b->val].parent && c->x->ready[b->val]) {
@@ -510,7 +510,7 @@ static bool passes_having(const context *c) {
     return r_compare_int(c->having.op, v->sum * c->having.factor, c->having.bound);
 }
 
-static teal_status project(context *c) {
+static auk_status project(context *c) {
     r_release_held(c);
     const stage *s = c->s;
     cell result[R_WIDTH];
@@ -532,17 +532,17 @@ static teal_status project(context *c) {
              * even when a NULL threshold would reject this group. */
             cell result_value;
             TRY(eval(c, s->having, &result_value));
-            if (result_value.is_null || !result_value.as.i) return TEAL_OK;
-        } else if (!passes_having(c)) return TEAL_OK;
+            if (result_value.is_null || !result_value.as.i) return AUK_OK;
+        } else if (!passes_having(c)) return AUK_OK;
     } else if (s->having) {
         cell v;
         TRY(eval(c, s->having, &v));
         if (!c->having.tried && c->x->allow_indexes) bind_having(c);
-        if (v.is_null || !v.as.i) return TEAL_OK;
+        if (v.is_null || !v.as.i) return AUK_OK;
     }
     if (!c->pending.width && !s->norder && !s->distinct && c->out->count >= c->out->skip &&
         c->out->count - c->out->skip >= c->out->limit)
-        return TEAL_OK;
+        return AUK_OK;
     unsigned key = c->out->width;
     for (unsigned i = 0; i < s->schema.count; i++) {
         const ins *n = c->x->p->code + s->values[i];
@@ -557,7 +557,7 @@ static teal_status project(context *c) {
     }
     for (int i = 0; i < s->hidden; i++) TRY(eval(c, s->extra[i], result + s->schema.count + i));
     if (c->pending.width) {
-        if (c->pending.count >= INT64_MAX) return TEAL_OVERFLOW;
+        if (c->pending.count >= INT64_MAX) return AUK_OVERFLOW;
         result[key] = (cell){.as.i = (int64_t)c->pending.count};
         return r_store_add(&c->pending, result);
     }
@@ -590,7 +590,7 @@ static bool hash_groups(context *c) {
     return true;
 }
 
-static teal_status update_group(context *c) {
+static auk_status update_group(context *c) {
     if (c->last_group) return collect(c, c->last_group);
     total *state;
     cell keys[R_KEYS];
@@ -604,14 +604,14 @@ static teal_status update_group(context *c) {
 /* An inner equijoin guarantees its key equality. Trace direct field
  * projections to find the same equality or literal test already applied
  * by a preceding stage. Never infer a predicate from one arm of an OR. */
-static bool prior_test(const teal_program *p, unsigned root, const ins *test, int a, int b) {
+static bool prior_test(const auk_program *p, unsigned root, const ins *test, int a, int b) {
     if (!root) return false;
     const ins *n = p->code + root;
     if (n->op == OP_AND) return prior_test(p, n->a, test, a, b) || prior_test(p, n->b, test, a, b);
     if (n->op != test->op || p->code[n->a].op != OP_FIELD || p->code[n->a].val != a) return false;
     return b >= 0 ? (p->code[n->b].op == OP_FIELD && p->code[n->b].val == b) : r_same_expr(p, test->b, n->b);
 }
-static bool guaranteed(const teal_program *p, const stage *s, const ins *n) {
+static bool guaranteed(const auk_program *p, const stage *s, const ins *n) {
     if ((n->op != OP_LIKE && (n->op < OP_EQ || n->op > OP_GE)) || p->code[n->a].op != OP_FIELD) return false;
     const ins *rhs = p->code + n->b;
     if (rhs->op != OP_FIELD && rhs->op != OP_LIT && rhs->op != OP_PARAM &&
@@ -646,7 +646,7 @@ static void filter_terms(context *c, unsigned id) {
 }
 
 /* Keep evaluating after UNKNOWN: a later term can still fail. */
-static teal_status passes_terms(context *c, unsigned first, bool *pass) {
+static auk_status passes_terms(context *c, unsigned first, bool *pass) {
     *pass = false;
     bool unknown = false;
     for (unsigned j = first; j < c->nterms; j++) {
@@ -654,17 +654,17 @@ static teal_status passes_terms(context *c, unsigned first, bool *pass) {
         unsigned id = c->terms[j];
         TRY(eval(c, id, &v));
         if (v.is_null) unknown = true;
-        else if (!r_wide(v, c->x->p->code[id].type)) return TEAL_OK;
+        else if (!r_wide(v, c->x->p->code[id].type)) return AUK_OK;
     }
     *pass = !unknown;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status consume(context *c) {
+static auk_status consume(context *c) {
     r_release_held(c);
     bool pass;
     TRY(passes_terms(c, 0, &pass));
-    if (!pass) return TEAL_OK;
+    if (!pass) return AUK_OK;
     if (c->s->ngroup) {
         int col = c->width;
         for (int i = 0; i < c->s->ngroup; i++)
@@ -673,7 +673,7 @@ static teal_status consume(context *c) {
     }
     return c->grouped ? collect(c, NULL) : project(c);
 }
-static teal_status reduce_groups(context *c) {
+static auk_status reduce_groups(context *c) {
     row_store *s = &c->groups;
     if (c->x->work->spill) TRY(r_flush(s));
     /* An explicit ordering that includes every key already determines
@@ -706,11 +706,11 @@ static teal_status reduce_groups(context *c) {
             for (unsigned j = 0; j < c->map.count; j++) c->totals[c->map.ids[j]] = states[j];
             TRY(project(c));
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     row_iter it = {.store = s};
     record_row *key = NULL;
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     for (;;) {
         const cell *row = NULL;
         rc = r_next(&it, &row);
@@ -728,7 +728,7 @@ static teal_status reduce_groups(context *c) {
         if (!key) {
             key = malloc(next->size);
             if (!key) {
-                rc = TEAL_NO_MEMORY;
+                rc = AUK_NO_MEMORY;
                 break;
             }
             memcpy(key, next, next->size);
@@ -745,14 +745,14 @@ static teal_status reduce_groups(context *c) {
  * computing COUNT(*) by this value needs only its frequency distribution.
  * Exclude filters, computed keys, distinct states and additional aggregates. */
 static bool count_distribution(const context *c, const stage *input) {
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     if (!input->ngroup || !c->compact || c->s->ngroup != 1 || c->s->right || c->s->filter ||
         p->options[input - p->steps].parent || c->map.count != 1 || c->pending.width)
         return false;
     const ins *agg = p->code + c->map.ids[0];
     if (agg->op != OP_COUNT || agg->a || agg->b || agg->val) return false;
     unsigned count = input->values[c->s->groups[0]];
-    if (p->code[count].op != OP_COUNT || p->code[count].type.id != TEAL_BIGINT) return false;
+    if (p->code[count].op != OP_COUNT || p->code[count].type.id != AUK_BIGINT) return false;
     for (int i = input->lo; i < input->hi; ++i) {
         const ins *n = p->code + i;
         if (n->op == OP_COUNT && !n->val && !n->b) continue;
@@ -766,7 +766,7 @@ static bool count_distribution(const context *c, const stage *input) {
  * materialized, including the indexed input of a correlated scan. */
 static bool can_forward(const context *c, int ref) {
     const execution *x = c->x;
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     int id = ref - R_SOURCE;
     const stage *s = p->steps + id;
     if (!x->allow_indexes || c->outer || x->ready[id] || !s->left || s->concat || s->distinct || s->limit ||
@@ -784,23 +784,23 @@ static bool can_forward(const context *c, int ref) {
     return uses == 1;
 }
 
-static teal_status series(context *c, const ins *n, visitor emit, bool left) {
-    const teal_program *p = c->x->p;
+static auk_status series(context *c, const ins *n, visitor emit, bool left) {
+    const auk_program *p = c->x->p;
     uint16_t args[] = {n->b ? n->a : 0, n->b ? n->b : n->a, n->c};
     int64_t bounds[] = {0, 0, 1};
     for (int i = 0; i < 3; i++) {
         if (!args[i]) continue;
         cell v;
         TRY(eval(c, args[i], &v));
-        if (v.is_null) return TEAL_OK;
+        if (v.is_null) return AUK_OK;
         __int128 value = r_wide(v, p->code[args[i]].type);
-        if (value < INT64_MIN || value > INT64_MAX) return TEAL_CONVERSION;
+        if (value < INT64_MIN || value > INT64_MAX) return AUK_CONVERSION;
         bounds[i] = (int64_t)value;
     }
     int64_t step = bounds[2];
     if (!step) {
         if (c->x->error) c->x->error->message = "interval cannot be 0!";
-        return TEAL_BINDING;
+        return AUK_BINDING;
     }
     /* The half-open end and final increment can lie outside BIGINT. */
     __int128 end = (__int128)bounds[1] + (n->val ? (step > 0 ? 1 : -1) : 0);
@@ -817,14 +817,14 @@ static teal_status series(context *c, const ins *n, visitor emit, bool left) {
         cell row = {.as.i = (int64_t)value};
         TRY(emit(c, &row));
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Push an outer equality back through field-only inner joins when
  * every lookup is indexed or small. Reject any expression, filter or
  * ordered input that would change which rows are examined. */
 bool r_indexed_chain(const execution *x, int ref, int col) {
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     while (ref >= R_SOURCE) {
         unsigned k = ref - R_SOURCE;
         const stage *s = p->steps + k;
@@ -854,36 +854,36 @@ typedef struct {
     int64_t counts[COUNT_BINS];
 } frequencies;
 
-static teal_status add_frequency(context *c, int64_t key, int64_t n) {
+static auk_status add_frequency(context *c, int64_t key, int64_t n) {
     total *state;
     cell value = {.as.i = key};
     TRY(r_group_find(&c->map, &c->groups, &value, &state));
-    if (__builtin_add_overflow(state->count, n, &state->count)) return TEAL_OVERFLOW;
-    return TEAL_OK;
+    if (__builtin_add_overflow(state->count, n, &state->count)) return AUK_OVERFLOW;
+    return AUK_OK;
 }
-static teal_status record_frequency(frequencies *f, int64_t key) {
+static auk_status record_frequency(frequencies *f, int64_t key) {
     context *c = f->out;
     c->x->work->stats.scanned++;
     if ((uint64_t)key >= COUNT_BINS) return add_frequency(c, key, 1);
-    if (f->counts[key] == INT64_MAX) return TEAL_OVERFLOW;
+    if (f->counts[key] == INT64_MAX) return AUK_OVERFLOW;
     ++f->counts[key];
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status frequency(void *ctx, const cell *row) {
+static auk_status frequency(void *ctx, const cell *row) {
     frequencies *f = ctx;
     return record_frequency(f, row[f->out->s->groups[0]].as.i);
 }
 
-static teal_status scan_counts(context *c, unsigned id) {
+static auk_status scan_counts(context *c, unsigned id) {
     frequencies f = {.out = c};
     row_store empty = {0};
     TRY(run_forward(c->x, id, NULL, &empty, frequency, &f, NULL, NULL));
     for (int i = 0; i < COUNT_BINS; i++)
         if (f.counts[i]) TRY(add_frequency(c, i, f.counts[i]));
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status scan(context *c, int ref, visitor emit, const scan_filter *filter) {
+static auk_status scan(context *c, int ref, visitor emit, const scan_filter *filter) {
     if (!ref) return consume(c);
     if (ref < R_SOURCE) {
         source *s = r_find(c->x->catalog, c->x->p->refs[ref - 1].name);
@@ -899,7 +899,7 @@ static teal_status scan(context *c, int ref, visitor emit, const scan_filter *fi
         row_store empty = {0};
         return run_forward(c->x, (unsigned)(ref - R_SOURCE), NULL, &empty, emit, c, push ? filter : NULL, NULL);
     }
-    if (c->x->partition && c->outer) return TEAL_RESOURCE_LIMIT; /* no speculative full scan for a NULL key */
+    if (c->x->partition && c->outer) return AUK_RESOURCE_LIMIT; /* no speculative full scan for a NULL key */
     TRY(r_materialize(c->x, (unsigned)(ref - R_SOURCE), NULL));
     row_iter it = {.store = c->x->results + (ref - R_SOURCE)};
     /* A scalar extremum over an existing in-memory result needs one
@@ -921,7 +921,7 @@ static teal_status scan(context *c, int ref, visitor emit, const scan_filter *fi
                 v->count++;
             }
             filter->stats->scanned += rows->n;
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
     if (filter && filter->seek) {
@@ -931,17 +931,17 @@ static teal_status scan(context *c, int ref, visitor emit, const scan_filter *fi
         r_index_rows(idx, s, col, false, 0);
         if (idx->data) {
             const uint32_t *heads = idx->data;
-            size_t h = teal_bucket(filter->value, idx->mask);
+            size_t h = auk_bucket(filter->value, idx->mask);
             for (uint32_t i = heads[h]; i; i = heads[idx->mask + i]) {
                 const record_row *row = s->list[i - 1];
                 if (row->v[col].as.i != filter->value) continue;
                 TRY(r_decode(row, s->types, s->width, it.row));
                 TRY(emit(c, it.row));
             }
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
-    teal_status rc;
+    auk_status rc;
     do {
         const cell *v = NULL;
         rc = r_next(&it, &v);
@@ -952,8 +952,8 @@ static teal_status scan(context *c, int ref, visitor emit, const scan_filter *fi
     return rc;
 }
 static int64_t key_value(cell key, dtype t) {
-    if (t.id == TEAL_HUGEINT) return (int64_t)r_wide(key, t);
-    if (t.id == TEAL_TEXT) {
+    if (t.id == AUK_HUGEINT) return (int64_t)r_wide(key, t);
+    if (t.id == AUK_TEXT) {
         uint64_t h = UINT64_C(14695981039346656037);
         for (size_t j = 0; j < key.length; j++) h = (h ^ (unsigned char)key.as.text[j]) * UINT64_C(1099511628211);
         return (int64_t)h;
@@ -961,34 +961,34 @@ static int64_t key_value(cell key, dtype t) {
     if (r_real(t) && key.as.real == 0) return 0;
     return key.as.i;
 }
-static size_t bucket(context *c, cell v, dtype type) { return teal_bucket(key_value(v, type), c->mask); }
-static teal_status flush_index(context *c) {
-    if (!c->buffered) return TEAL_OK;
+static size_t bucket(context *c, cell v, dtype type) { return auk_bucket(key_value(v, type), c->mask); }
+static auk_status flush_index(context *c) {
+    if (!c->buffered) return AUK_OK;
     size_t n = c->buffered;
     c->buffered = 0;
-    return teal_disk_add(c->disk, (teal_column){c->keys, NULL}, (teal_column){c->offsets, NULL}, n);
+    return auk_disk_add(c->disk, (auk_column){c->keys, NULL}, (auk_column){c->offsets, NULL}, n);
 }
-static teal_status build_one(void *state, const cell *v) {
+static auk_status build_one(void *state, const cell *v) {
     context *c = state;
     cell key = v[c->s->rkey];
     c->x->work->stats.scanned++;
-    if (key.is_null && c->s->outer != R_FULL) return TEAL_OK;
+    if (key.is_null && c->s->outer != R_FULL) return AUK_OK;
     if (!c->disk) return r_store_add(&c->right, v);
     uint64_t pos = c->payload->length;
     record_row *row = NULL;
     TRY(r_encode(v, c->right.types, c->right.width, c->right.count++, &row));
-    teal_status rc = r_spool_record(c->payload, row);
+    auk_status rc = r_spool_record(c->payload, row);
     free(row);
     if (rc) return rc;
-    if (key.is_null) return TEAL_OK; /* retained for FULL, never a hash candidate */
+    if (key.is_null) return AUK_OK; /* retained for FULL, never a hash candidate */
     c->keys[c->buffered] = key_value(key, c->right.types[c->s->rkey]);
     c->offsets[c->buffered++] = pos;
-    return c->buffered == 128 ? flush_index(c) : TEAL_OK;
+    return c->buffered == 128 ? flush_index(c) : AUK_OK;
 }
 /* The final stage can reference a column solely through a child
  * subquery's outer expression, or through an implicit join/group key. */
 static void project_inputs(context *c, scan_filter *left, scan_filter *right) {
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     const stage *s = c->s;
     bool *used = c->needed;
     bool roots[R_NODES + 1] = {0};
@@ -1100,7 +1100,7 @@ static void project_inputs(context *c, scan_filter *left, scan_filter *right) {
     }
 }
 
-static teal_status build_join(context *c) {
+static auk_status build_join(context *c) {
     workspace *w = c->x->work;
     const row_store *r = &c->right;
     const stage *s = c->s;
@@ -1127,21 +1127,21 @@ static teal_status build_join(context *c) {
             TRY(src->scan_columns(src->store, NULL, NULL, f));
             if (c->lookup.data || c->lookup.index) {
                 c->indexed = src;
-                return TEAL_OK;
+                return AUK_OK;
             }
         }
     }
     if (w->spill) {
-        TRY(teal_disk_begin(TEAL_BIGINT, &c->disk));
+        TRY(auk_disk_begin(AUK_BIGINT, &c->disk));
         c->payload = r_temp();
-        if (!c->payload) return TEAL_SPILL_IO;
+        if (!c->payload) return AUK_SPILL_IO;
     }
     /* A materialized aggregate already owns stable, encoded rows for
      * this execution. Build the index over those rows directly. Never
      * borrow a spill cursor, a limited view or a FULL join's ordinals. */
     if (c->x->allow_indexes && !c->outer && !w->spill && s->outer < R_FULL && s->right >= R_SOURCE) {
         unsigned index = s->right - R_SOURCE;
-        const teal_program *p = c->x->p;
+        const auk_program *p = c->x->p;
         const stage *input = p->steps + index;
         if (!input->limit && !input->hidden && !p->options[index].offset && !p->options[index].parent &&
             r_aggregate(p, input)) {
@@ -1157,17 +1157,17 @@ static teal_status build_join(context *c) {
     if (!c->borrowed) TRY(scan(c, c->s->right, build_one, NULL));
     if (c->disk) {
         TRY(flush_index(c));
-        TRY(teal_disk_finish(c->disk));
+        TRY(auk_disk_finish(c->disk));
         TRY(r_seal(c->payload));
-        w->stats.join_bytes += c->payload->length + teal_disk_lookup_bytes(c->disk);
-        return TEAL_OK;
+        w->stats.join_bytes += c->payload->length + auk_disk_lookup_bytes(c->disk);
+        return AUK_OK;
     }
     if (c->borrowed) r = c->borrowed;
     size_t slots = 1;
     while (slots < r->n) slots *= 2;
-    if (slots + r->n > r_available(w) / sizeof(size_t)) return TEAL_RESOURCE_LIMIT;
+    if (slots + r->n > r_available(w) / sizeof(size_t)) return AUK_RESOURCE_LIMIT;
     c->heads = calloc(slots + r->n, sizeof(size_t));
-    if (!c->heads) return TEAL_NO_MEMORY;
+    if (!c->heads) return AUK_NO_MEMORY;
     c->mask = slots - 1;
     c->next = c->heads + slots;
     c->hash_bytes = (slots + r->n) * sizeof(size_t);
@@ -1179,40 +1179,40 @@ static teal_status build_join(context *c) {
         c->next[i - 1] = c->heads[h];
         c->heads[h] = i;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* FULL tracks right rows by their original ordinal, including duplicates
  * and NULL keys. Mark matches before applying WHERE. Under a tight spill
  * budget use a sparse file with one addressable byte per right row. */
-static teal_status track_right(context *c) {
+static auk_status track_right(context *c) {
     uint64_t rows = c->right.count;
-    if (!rows) return TEAL_OK;
+    if (!rows) return AUK_OK;
     workspace *w = c->x->work;
     uint64_t bytes = rows / 8 + (rows % 8 != 0);
     if (w->spill && bytes > r_available(w) / 4) {
-        if (rows > INT64_MAX) return TEAL_RESOURCE_LIMIT;
+        if (rows > INT64_MAX) return AUK_RESOURCE_LIMIT;
         c->seen_file = r_temp();
-        if (!c->seen_file || ftruncate(c->seen_file->fd, (off_t)rows)) return TEAL_SPILL_IO;
+        if (!c->seen_file || ftruncate(c->seen_file->fd, (off_t)rows)) return AUK_SPILL_IO;
         c->seen_file->length = rows;
         w->stats.join_bytes += rows;
-        return TEAL_OK;
+        return AUK_OK;
     }
-    if (bytes > r_available(w)) return TEAL_RESOURCE_LIMIT;
+    if (bytes > r_available(w)) return AUK_RESOURCE_LIMIT;
     c->right_seen = calloc((size_t)bytes, 1);
-    if (!c->right_seen) return TEAL_NO_MEMORY;
+    if (!c->right_seen) return AUK_NO_MEMORY;
     c->seen_bytes = (size_t)bytes;
     r_charge(w, c->seen_bytes);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status unmatched_right(context *c) {
+static auk_status unmatched_right(context *c) {
     if (c->payload) {
         c->right.file = c->payload;
         c->payload = NULL;
     }
     for (int j = 0; j < c->left; j++) c->fields[j] = (cell){.is_null = 1};
     row_iter it = {.store = &c->right};
-    teal_status rc;
+    auk_status rc;
     for (;;) {
         const cell *row = NULL;
         rc = r_next(&it, &row);
@@ -1220,8 +1220,8 @@ static teal_status unmatched_right(context *c) {
         uint64_t i = it.position - 1;
         uint8_t seen;
         if (c->seen_file) {
-            if (teal_read_at(c->seen_file->fd, i, &seen, 1)) {
-                rc = TEAL_SPILL_IO;
+            if (auk_read_at(c->seen_file->fd, i, &seen, 1)) {
+                rc = AUK_SPILL_IO;
                 break;
             }
         } else seen = c->right_seen[i / 8] & (1u << (i % 8));
@@ -1250,30 +1250,30 @@ static void drop_join(context *c) {
     c->heads = NULL;
     c->x->work->used -= c->hash_bytes;
     c->hash_bytes = 0;
-    teal_disk_lookup_destroy(c->disk);
+    auk_disk_lookup_destroy(c->disk);
     c->disk = NULL;
     if (c->payload) r_drop(c->payload);
     c->payload = NULL;
     c->borrowed = NULL;
     r_clean(&c->right);
 }
-static teal_status joined(void *state, const cell *row) {
+static auk_status joined(void *state, const cell *row) {
     context *c = state;
     (void)row; /* already in c->fields */
     if (c->on->predicate) {
         r_release_held(c);
         cell value;
         TRY(eval(c, c->on->predicate, &value));
-        if (value.is_null || !value.as.i) return TEAL_OK;
+        if (value.is_null || !value.as.i) return AUK_OK;
     }
     c->matched = true;
-    if (c->s->outer >= R_SEMI) return TEAL_OK;
+    if (c->s->outer >= R_SEMI) return AUK_OK;
     if (c->s->outer == R_FULL) {
         uint64_t i = c->right_id;
-        if (i >= c->right.count) return TEAL_CORRUPT;
+        if (i >= c->right.count) return AUK_CORRUPT;
         if (c->seen_file) {
             uint8_t yes = 1;
-            if (teal_write_at(c->seen_file->fd, i, &yes, 1)) return TEAL_SPILL_IO;
+            if (auk_write_at(c->seen_file->fd, i, &yes, 1)) return AUK_SPILL_IO;
         } else c->right_seen[i / 8] |= (uint8_t)(1u << (i % 8));
     }
     return consume(c);
@@ -1281,14 +1281,14 @@ static teal_status joined(void *state, const cell *row) {
 
 /* The right input of a non-equality join is retained once. Rewinding
  * this cursor also works on a spool under a bounded spill budget. */
-static teal_status keep_right(void *state, const cell *v) {
+static auk_status keep_right(void *state, const cell *v) {
     context *c = state;
     c->x->work->stats.scanned++;
     return r_store_add(&c->right, v);
 }
-static teal_status nested_probe(context *c) {
+static auk_status nested_probe(context *c) {
     row_iter it = {.store = &c->right};
-    teal_status rc;
+    auk_status rc;
     for (;;) {
         const cell *row = NULL;
         rc = r_next(&it, &row);
@@ -1302,12 +1302,12 @@ static teal_status nested_probe(context *c) {
     return rc;
 }
 
-teal_status r_probe(void *state, const cell *v) {
+auk_status r_probe(void *state, const cell *v) {
     context *c = state;
     const stage *s = c->s;
     c->x->work->stats.scanned++;
     if (s->concat) {
-        cell values[TEAL_FIELDS];
+        cell values[AUK_FIELDS];
         for (unsigned i = 0; i < s->schema.count; i++)
             TRY(r_cast(v[i], c->branch->fields[i].type, s->schema.fields[i].type, values + i, c->scratch[i],
                        (c->x->p->features & R_DUCK) != 0));
@@ -1315,7 +1315,7 @@ teal_status r_probe(void *state, const cell *v) {
     }
     if (c->membership && c->membership->data && !c->membership->has_null) {
         cell value = v[c->member_column];
-        if (!value.is_null && !contains(c->membership, c->members, value.as.i)) return TEAL_OK;
+        if (!value.is_null && !contains(c->membership, c->members, value.as.i)) return AUK_OK;
     }
     if (v != c->fields) memcpy(c->fields, v, c->left * sizeof(cell));
     if (!s->right) return consume(c);
@@ -1332,20 +1332,20 @@ teal_status r_probe(void *state, const cell *v) {
     else if (!key.is_null && c->indexed) {
         c->match.value = key.as.i;
         if (c->match.second) {
-            if (v[c->other].is_null) return TEAL_OK;
+            if (v[c->other].is_null) return AUK_OK;
             c->match.other = v[c->other].as.i;
         }
         TRY(c->indexed->scan_columns(c->indexed->store, joined, c, &c->match));
     } else if (!key.is_null) {
         size_t id = c->disk ? 0 : c->heads[bucket(c, key, c->key)];
-        teal_disk_probe d = {0};
+        auk_disk_probe d = {0};
         bool first = true;
         while (c->disk || id) {
             record_row *r = NULL;
             if (c->disk) {
                 int64_t pos;
                 bool found, missing;
-                TRY(teal_disk_match(c->disk, &d, key_value(key, c->key), first, &found, &pos, &missing));
+                TRY(auk_disk_match(c->disk, &d, key_value(key, c->key), first, &found, &pos, &missing));
                 first = false;
                 if (!found) break;
                 uint64_t offset = (uint64_t)pos;
@@ -1355,7 +1355,7 @@ teal_status r_probe(void *state, const cell *v) {
                 id = c->next[id - 1];
             }
             cell *right = c->fields + c->left;
-            teal_status rc = r_decode(r, c->right.types, c->right.width, right);
+            auk_status rc = r_decode(r, c->right.types, c->right.width, right);
             if (!rc && (r_integer(c->key) ? r_wide(key, c->key) == r_wide(right[s->rkey], c->right.types[s->rkey])
                                           : !r_compare(key, right[s->rkey], c->key))) {
                 c->right_id = r->serial;
@@ -1366,14 +1366,14 @@ teal_status r_probe(void *state, const cell *v) {
             if (c->matched && s->outer >= R_SEMI) break;
         }
     }
-    if (s->outer >= R_SEMI && c->matched != (s->outer == R_SEMI)) return TEAL_OK;
+    if (s->outer >= R_SEMI && c->matched != (s->outer == R_SEMI)) return AUK_OK;
     /* The right row can be borrowed from an expired spill window. Never
      * copy it into a group or projection for a left-only result. */
     if (s->outer >= R_SEMI || (!c->matched && s->outer)) {
         for (int i = c->left; i < c->width; i++) c->fields[i] = (cell){.is_null = 1};
         return consume(c);
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* A reusable probe binds the outer column once. An ordinary scan
  * already has its outer row and can bind the value immediately. */
@@ -1421,7 +1421,7 @@ static scan_filter range_filter(context *c, int *probe_column) {
  * reject an index hit without bypassing an earlier fallible expression.
  * Candidates with an UNKNOWN second term still evaluate it normally. */
 static void prepare_probe(context *c) {
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     const stage *s = c->s;
     c->indexed = r_find(c->x->catalog, p->refs[s->left - 1].name);
     const ins *first = p->code + s->filter, *second = NULL;
@@ -1451,7 +1451,7 @@ typedef struct {
     const scan_filter *filter;
 } probe_state;
 
-static teal_status matched_row(void *state, const cell *fields) {
+static auk_status matched_row(void *state, const cell *fields) {
     const probe_state *probe = state;
     context *c = probe->stage;
     const scan_filter *f = probe->filter;
@@ -1461,18 +1461,18 @@ static teal_status matched_row(void *state, const cell *fields) {
     r_release_held(c);
     bool pass;
     TRY(passes_terms(c, first, &pass));
-    if (!pass) return TEAL_OK;
+    if (!pass) return AUK_OK;
     if (c->grouped) return collect(c, NULL);
     c->matched = true;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Bind a correlated point lookup once per worker. Only a scalar aggregate
  * over one integer reference can reuse values between probes. */
-static teal_status prepare_match(execution *x, unsigned index, bool scalar) {
-    const teal_program *p = x->p;
+static auk_status prepare_match(execution *x, unsigned index, bool scalar) {
+    const auk_program *p = x->p;
     const stage *s = p->steps + index;
-    if (scalar ? !r_simple_scalar(x, index) : !r_simple_exists(x->catalog, p, s)) return TEAL_OK;
+    if (scalar ? !r_simple_scalar(x, index) : !r_simple_exists(x->catalog, p, s)) return AUK_OK;
     size_t memo = 0;
     if (scalar && !r_span(s->schema.fields[0].type)) {
         unsigned refs = 0;
@@ -1481,7 +1481,7 @@ static teal_status prepare_match(execution *x, unsigned index, bool scalar) {
         if (refs == 1 && bytes <= r_available(x->work) / 16) memo = bytes;
     }
     context *c = calloc(1, sizeof(*c) + memo);
-    if (!c) return TEAL_NO_MEMORY;
+    if (!c) return AUK_NO_MEMORY;
     x->exists[index] = c;
     init_stage(c, x, index);
     c->left = c->width = (int)r_fields(p, s->left)->count;
@@ -1500,7 +1500,7 @@ static teal_status prepare_match(execution *x, unsigned index, bool scalar) {
         project_inputs(c, &c->match, &unused);
         c->match.conditions = NULL; /* The predicate depends on the outer row. */
     } else {
-        bool needed[R_NODES + 1] = {0}, used[TEAL_FIELDS] = {0};
+        bool needed[R_NODES + 1] = {0}, used[AUK_FIELDS] = {0};
         needed[s->filter] = true;
         for (int j = s->hi - 1; j >= s->lo; --j) {
             if (!needed[j]) continue;
@@ -1513,14 +1513,14 @@ static teal_status prepare_match(execution *x, unsigned index, bool scalar) {
         }
     }
     prepare_probe(c);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status indexed_match(context *parent, unsigned index, bool scalar, cell *out, bool *handled) {
+static auk_status indexed_match(context *parent, unsigned index, bool scalar, cell *out, bool *handled) {
     execution *x = parent->x;
     if (!x->exists[index]) TRY(prepare_match(x, index, scalar));
     context *c = x->exists[index];
-    if (!c) return TEAL_OK;
+    if (!c) return AUK_OK;
     *handled = true;
     c->parent = parent;
     c->outer = parent->fields;
@@ -1546,21 +1546,21 @@ static teal_status indexed_match(context *parent, unsigned index, bool scalar, c
     if (scalar) {
         scalar_slot *slot = NULL;
         if (f->seek && c->memo) {
-            slot = c->memo + teal_bucket(f->value, SCALAR_SLOTS - 1);
+            slot = c->memo + auk_bucket(f->value, SCALAR_SLOTS - 1);
             if (slot->valid && slot->key == f->value) {
                 *out = slot->value;
-                return TEAL_OK;
+                return AUK_OK;
             }
         }
         if (x->partition && (!f->seek || !src->indexed_keys || !src->indexed_keys(src->store, f->column)))
-            return TEAL_RESOURCE_LIMIT;
+            return AUK_RESOURCE_LIMIT;
         TRY(src->scan_columns(src->store, matched_row, &probe, f));
         TRY(eval(c, c->s->values[0], out));
         if (slot) *slot = (scalar_slot){f->value, *out, true};
         r_reset_totals(c);
-        return TEAL_OK;
+        return AUK_OK;
     }
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     c->matched = false;
     if (f->seek && !f->seek->attempted) {
         for (unsigned j = 0; j < p->stages; j++)
@@ -1574,39 +1574,39 @@ static teal_status indexed_match(context *parent, unsigned index, bool scalar, c
     f->stop = &c->matched;
     TRY(src->scan_columns(src->store, matched_row, &probe, f));
     out->as.i = c->matched;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status read_bound(context *c, unsigned id, uint64_t *value) {
+static auk_status read_bound(context *c, unsigned id, uint64_t *value) {
     cell v;
     TRY(eval(c, id, &v));
     const ins *n = c->x->p->code + id;
-    if (v.is_null) return n->op == OP_SCALAR ? TEAL_OK : TEAL_INVALID;
+    if (v.is_null) return n->op == OP_SCALAR ? AUK_OK : AUK_INVALID;
     int64_t amount;
     const char *message = NULL;
-    if (n->type.id == TEAL_TEXT) {
-        if (!teal_parse_i64(v.as.text, v.length, &amount)) message = "Could not convert string to UINT64";
-    } else if (n->type.id == TEAL_DECIMAL) {
+    if (n->type.id == AUK_TEXT) {
+        if (!auk_parse_i64(v.as.text, v.length, &amount)) message = "Could not convert string to UINT64";
+    } else if (n->type.id == AUK_DECIMAL) {
         __int128 coeff = r_wide(v, n->type), unit = r_pow128(n->type.scale);
         __int128 rounded = coeff / unit, rem = coeff % unit;
         __int128 mag = rem < 0 ? -rem : rem;
         if (mag > unit - mag || (mag == unit - mag && (n->op != OP_SCALAR || rounded % 2)))
             rounded += coeff < 0 ? -1 : 1;
-        if (rounded < 0 || rounded > INT64_MAX) return TEAL_SQL_ARGUMENT;
+        if (rounded < 0 || rounded > INT64_MAX) return AUK_SQL_ARGUMENT;
         amount = (int64_t)rounded;
     } else amount = v.as.i;
     if (!message && amount < 0)
-        message = n->type.id == TEAL_INTEGER ? "INT32 value is out of range for UINT64"
+        message = n->type.id == AUK_INTEGER ? "INT32 value is out of range for UINT64"
                                              : "INT64 value is out of range for UINT64";
     if (message) {
         if (c->x->error) c->x->error->message = message;
-        return TEAL_SQL_ARGUMENT;
+        return AUK_SQL_ARGUMENT;
     }
     *value = (uint64_t)amount;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status batch_project(void *state) { return project(state); }
+static auk_status batch_project(void *state) { return project(state); }
 /* A completed batch already has the one count the consumer needs. */
-static teal_status batch_frequency(void *state) {
+static auk_status batch_frequency(void *state) {
     context *c = state;
     frequencies *f = c->consumer;
     return record_frequency(f, c->totals[c->s->values[f->out->s->groups[0]]].count);
@@ -1616,7 +1616,7 @@ static teal_status batch_frequency(void *state) {
  * Let a batch join apply it while building its index, before NULL extension. */
 static const stage *identity_filter(context *c, int ref) {
     if (!can_forward(c, ref)) return NULL;
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     const stage *s = p->steps + (ref - R_SOURCE);
     if (s->right || s->left >= R_SOURCE || s->schema.count != r_fields(p, s->left)->count) return NULL;
     for (unsigned i = 0; i < s->schema.count; i++)
@@ -1624,11 +1624,11 @@ static const stage *identity_filter(context *c, int ref) {
     return s;
 }
 
-static teal_status try_batch(context *c, const scan_filter *filter, bool *handled) {
+static auk_status try_batch(context *c, const scan_filter *filter, bool *handled) {
     const stage *s = c->s;
     execution *x = c->x;
     bool direct = !c->grouped && x->sink && x->p->stages == 1 && !s->distinct;
-    if (!x->prune || x->work->spill || (!direct && (!c->grouped || c->pending.width)) || !s->left) return TEAL_OK;
+    if (!x->prune || x->work->spill || (!direct && (!c->grouped || c->pending.width)) || !s->left) return AUK_OK;
     const source *left;
     input_path path;
     int ref = s->right;
@@ -1636,21 +1636,21 @@ static teal_status try_batch(context *c, const scan_filter *filter, bool *handle
     if (chain) {
         if (!x->allow_indexes || c->outer || !s->ngroup || filter->seek || filter->key >= 0 ||
             !r_input_path(x->catalog, x->p, s, &path) || path.count < 3)
-            return TEAL_OK;
+            return AUK_OK;
         left = path.tables[0];
         for (unsigned j = 1; j < path.count; ++j)
-            if (path.tables[j]->batch != left->batch) return TEAL_OK;
+            if (path.tables[j]->batch != left->batch) return AUK_OK;
         ref = 0;
     } else left = r_find(x->catalog, x->p->refs[s->left - 1].name);
-    if (!left->batch) return TEAL_OK;
+    if (!left->batch) return AUK_OK;
     const stage *residual = NULL;
     if (ref >= R_SOURCE) {
         residual = identity_filter(c, ref);
-        if (!residual) return TEAL_OK;
+        if (!residual) return AUK_OK;
         ref = residual->left;
     }
     const source *right = ref ? r_find(x->catalog, x->p->refs[ref - 1].name) : NULL;
-    if (right && right->batch != left->batch) return TEAL_OK;
+    if (right && right->batch != left->batch) return AUK_OK;
     batch_query q = {.completed = &c->completed,
                      .output = c->out,
                      .path = chain ? &path : NULL,
@@ -1672,26 +1672,26 @@ static teal_status try_batch(context *c, const scan_filter *filter, bool *handle
                      .project = c->forward == frequency ? batch_frequency : batch_project,
                      .context = c};
     row_store initial = *c->out;
-    teal_status rc = left->batch(&q, handled);
+    auk_status rc = left->batch(&q, handled);
     c->completed = (group_view){0};
     /* Streaming a partial count distribution can already have changed
      * the parent. Only a fresh execution can safely retry that scan. */
     if (rc && c->forward == frequency) return rc;
-    if (rc == TEAL_RESOURCE_LIMIT || rc == TEAL_NO_MEMORY) {
+    if (rc == AUK_RESOURCE_LIMIT || rc == AUK_NO_MEMORY) {
         /* Temporary group state may compete with output. Release all rows
          * before retrying the ordinary executor under the same budget. */
         r_clean(c->out);
         *c->out = initial;
         r_reset_totals(c);
         *handled = false;
-        return TEAL_OK;
+        return AUK_OK;
     }
     return rc;
 }
 
-static teal_status run_stage(context *c, const context *groups) {
+static auk_status run_stage(context *c, const context *groups) {
     const stage *s = c->s;
-    const teal_program *p = c->x->p;
+    const auk_program *p = c->x->p;
     row_store *out = c->out;
     out->work = c->right.work = c->groups.work = c->x->work;
     out->limit = c->groups.limit = c->right.limit = UINT64_MAX;
@@ -1720,8 +1720,8 @@ static teal_status run_stage(context *c, const context *groups) {
     if (c->opt->value_rows) {
         unsigned at = s->lo;
         for (int i = 0; i < c->opt->value_rows; i++) {
-            cell values[TEAL_FIELDS];
-            char buffers[TEAL_FIELDS][R_SCRATCH];
+            cell values[AUK_FIELDS];
+            char buffers[AUK_FIELDS][R_SCRATCH];
             for (unsigned j = 0; j < s->schema.count; j++) {
                 unsigned id = p->tuples[at++];
                 cell v;
@@ -1736,7 +1736,7 @@ static teal_status run_stage(context *c, const context *groups) {
         c->branch = r_fields(p, s->right);
         TRY(scan(c, s->right, r_probe, NULL));
     } else {
-        const teal_schema *l = r_fields(p, s->left), *r = r_fields(p, s->right);
+        const auk_schema *l = r_fields(p, s->left), *r = r_fields(p, s->right);
         c->left = l ? (int)l->count : 0;
         c->width = c->left + (r ? (int)r->count : 0);
         c->grouped = r_aggregate(p, s);
@@ -1829,10 +1829,10 @@ static teal_status run_stage(context *c, const context *groups) {
     if (c->x->work->spill && s != p->steps + p->stages - 1) TRY(r_flush(out));
     return r_finish(out);
 }
-static teal_status run_forward(execution *x, unsigned i, context *parent, row_store *out, visitor forward,
+static auk_status run_forward(execution *x, unsigned i, context *parent, row_store *out, visitor forward,
                                void *consumer, const scan_filter *pushed, const context *groups) {
     context *c = calloc(1, sizeof(*c));
-    if (!c) return TEAL_NO_MEMORY;
+    if (!c) return AUK_NO_MEMORY;
     init_stage(c, x, i);
     c->forward = forward;
     c->pushed = pushed;
@@ -1843,7 +1843,7 @@ static teal_status run_forward(execution *x, unsigned i, context *parent, row_st
     if (forward)
         for (unsigned j = 0; j < c->s->schema.count; j++)
             c->computed |= x->p->code[c->s->values[j]].op != OP_FIELD;
-    teal_status rc = run_stage(c, groups);
+    auk_status rc = run_stage(c, groups);
     r_reset_totals(c);
     drop_join(c);
     r_group_drop(&c->map, x->work);
@@ -1854,7 +1854,7 @@ static teal_status run_forward(execution *x, unsigned i, context *parent, row_st
     return rc;
 }
 
-#ifndef TEAL_RUNTIME
+#ifndef AUK_RUNTIME
 /* Evaluate one row from an immutable table version. The caller consumes all
  * returned spans before projecting another row. Subqueries see the same view. */
 struct r_projection {
@@ -1864,12 +1864,12 @@ struct r_projection {
     unsigned left, right;
 };
 
-teal_status r_projection_open(const teal_catalog *catalog, const teal_program *p, const cell *args,
-                              workspace *work, teal_error *error, r_projection **out) {
+auk_status r_projection_open(const auk_catalog *catalog, const auk_program *p, const cell *args,
+                              workspace *work, auk_error *error, r_projection **out) {
     TRY(r_verify(catalog, p));
     for (unsigned i = 0; i < p->params; ++i) TRY(r_valid(p->args[i], args[i]));
     r_projection *v = calloc(1, sizeof(*v));
-    if (!v) return TEAL_NO_MEMORY;
+    if (!v) return AUK_NO_MEMORY;
     unsigned k = p->stages - 1;
     const stage *s = &p->steps[k];
     v->left = r_fields(p, s->left)->count;
@@ -1882,10 +1882,10 @@ teal_status r_projection_open(const teal_catalog *catalog, const teal_program *p
     c->left = (int)v->left;
     c->width = (int)(v->left + v->right);
     *out = v;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status r_project_row(r_projection *v, const cell *left, const cell *right, bool *matched, cell *values) {
+auk_status r_project_row(r_projection *v, const cell *left, const cell *right, bool *matched, cell *values) {
     context *c = &v->row;
     r_release_held(c);
     memcpy(c->fields, left, v->left * sizeof(cell));
@@ -1894,11 +1894,11 @@ teal_status r_project_row(r_projection *v, const cell *left, const cell *right, 
     if (c->s->filter) {
         cell pass;
         TRY(eval(c, c->s->filter, &pass));
-        if (pass.is_null || !pass.as.i) return TEAL_OK;
+        if (pass.is_null || !pass.as.i) return AUK_OK;
     }
     *matched = true;
     for (unsigned i = 0; i < c->s->schema.count; ++i) TRY(eval(c, c->s->values[i], values + i));
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 void r_projection_close(r_projection *v) {

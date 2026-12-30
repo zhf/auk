@@ -23,6 +23,12 @@ def main():
         checks += 1
         return proc
 
+    version = subprocess.check_output([exe, "--version"], timeout=10)
+    help_text = subprocess.check_output([exe, "--help"], timeout=10)
+    if not version.startswith(b"Auk ") or b"https://aukdb.com" not in help_text:
+        raise AssertionError((version, help_text))
+    checks += 2
+
     examples = Path(__file__).resolve().parents[1] / "examples"
     example = ["query", "--input", str(examples / "events.csv"),
                "--sql", (examples / "range.sql").read_text(encoding="ascii"),
@@ -75,7 +81,7 @@ def main():
             f.write(b"\n99999,1\0")
         for flags in ([], ["--no-prune"]):
             run(query + flags, diagnostic=f"row {len(rows) + 2} field 2".encode())
-    print(f"Passed {checks} additional Teal CLI checks.")
+    print(f"Passed {checks} additional Auk CLI checks.")
 
 
 if __name__ == "__main__":

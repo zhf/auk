@@ -13,18 +13,18 @@ char *dc_copy(const char *s, size_t n) {
 
 void *duckdb_malloc(size_t n) { return malloc(n); }
 void duckdb_free(void *p) { free(p); }
-const char *duckdb_library_version(void) { return "Teal " TEAL_VERSION " (DuckDB C subset)"; }
+const char *duckdb_library_version(void) { return "Auk " AUK_VERSION " (DuckDB C subset)"; }
 
 static const char *const flags[][2] = {
     {"memory_limit", "Bytes available to one query or to the in-memory tables"},
     {"default_null_order", "NULLS_FIRST or NULLS_LAST"},
     {"access_mode", "READ_ONLY, READ_WRITE or AUTOMATIC"},
-    {"teal_workers", "Maximum workers for eligible queries and CSV imports (1-16)"},
-    {"teal_wide_decimals", "Use DuckDB decimal result widths up to 38 digits"},
+    {"auk_workers", "Maximum workers for eligible queries and CSV imports (1-16)"},
+    {"auk_wide_decimals", "Use DuckDB decimal result widths up to 38 digits"},
     {"threads", "Single-thread compatibility setting"}};
 static dc_options defaults(void) {
-    return (dc_options){.max_bytes = TEAL_DEFAULT_QUERY_BYTES,
-                        .sql = {.dialect = TEAL_DUCKDB_2, .compact_decimals = true}};
+    return (dc_options){.max_bytes = AUK_DEFAULT_QUERY_BYTES,
+                        .sql = {.dialect = AUK_DUCKDB_2, .compact_decimals = true}};
 }
 size_t duckdb_config_count(void) { return sizeof(flags) / sizeof(flags[0]); }
 duckdb_state duckdb_get_config_flag(size_t i, const char **key, const char **description) {
@@ -57,7 +57,7 @@ void duckdb_destroy_config(duckdb_config *cfg) {
 static size_t memory_size(const char *s) {
     size_t n = strspn(s, "0123456789");
     int64_t v;
-    if (!teal_parse_i64(s, n, &v) || v < 1) return 0;
+    if (!auk_parse_i64(s, n, &v) || v < 1) return 0;
     s += n;
     while (*s == ' ') s++;
     size_t scale = 1;
@@ -85,13 +85,13 @@ duckdb_state duckdb_set_config(duckdb_config cfg, const char *key, const char *v
         if (!strcasecmp(value, "read_only")) opt->read_only = true;
         else if (!strcasecmp(value, "read_write") || !strcasecmp(value, "automatic")) opt->read_only = false;
         else return DuckDBError;
-    } else if (!strcasecmp(key, "teal_wide_decimals")) {
+    } else if (!strcasecmp(key, "auk_wide_decimals")) {
         if (!strcasecmp(value, "true")) opt->sql.compact_decimals = false;
         else if (!strcasecmp(value, "false")) opt->sql.compact_decimals = true;
         else return DuckDBError;
-    } else if (!strcasecmp(key, "teal_workers")) {
+    } else if (!strcasecmp(key, "auk_workers")) {
         int64_t threads;
-        if (!teal_parse_i64(value, strlen(value), &threads) || threads < 1 || threads > R_WORKERS)
+        if (!auk_parse_i64(value, strlen(value), &threads) || threads < 1 || threads > R_WORKERS)
             return DuckDBError;
         opt->workers = (unsigned)threads;
     } else if (strcasecmp(key, "threads") || strcmp(value, "1")) return DuckDBError;
@@ -103,7 +103,7 @@ void dc_release(dc_database *db) {
     if (!db || atomic_fetch_sub(&db->refs, 1) != 1) return;
     if (db->catalog) {
         for (int i = 0; i < db->catalog->n; i++) dc_free_columns(db->catalog->entries[i].store);
-        teal_catalog_destroy(db->catalog);
+        auk_catalog_destroy(db->catalog);
     }
     dc_disk_close(db);
     pthread_rwlock_destroy(&db->lock);
@@ -120,10 +120,10 @@ duckdb_state duckdb_open_ext(const char *path, duckdb_database *out, duckdb_conf
     *out = NULL;
     bool file = path && *path && strcmp(path, ":memory:");
     const char *ext = file ? strrchr(path, '.') : NULL;
-    bool durable = ext && !strcmp(ext, ".tdb");
+    bool durable = ext && !strcmp(ext, ".aukdb");
     if (file && !durable) {
-        if (!ext || (strcmp(ext, ".teal") && strcmp(ext, ".tpack")))
-            return failure(error, "Teal opens :memory:, .tdb catalogs or existing .teal or .tpack files");
+        if (!ext || (strcmp(ext, ".auk") && strcmp(ext, ".aukpack")))
+            return failure(error, "Auk opens :memory:, .aukdb catalogs or existing .auk or .aukpack files");
     }
     dc_database *db = calloc(1, sizeof(*db));
     if (!db) return failure(error, "out of memory");
@@ -135,22 +135,22 @@ duckdb_state duckdb_open_ext(const char *path, duckdb_database *out, duckdb_conf
     db->handle.internal_ptr = db;
     db->options = cfg ? *(dc_options *)cfg->internal_ptr : defaults();
     db->memory.max = db->options.max_bytes;
-    teal_error e = {0};
-    teal_status rc = teal_catalog_create(&db->catalog);
+    auk_error e = {0};
+    auk_status rc = auk_catalog_create(&db->catalog);
     if (!rc) db->catalog->workers = db->options.workers;
     if (!rc && durable) rc = dc_disk_open(db, path, &e);
     else if (!rc && file) {
         db->options.read_only = true;
-        rc = teal_catalog_file(db->catalog, "events", path, NULL, &e);
-        teal_storage_info info;
-        if (!rc && !teal_catalog_info(db->catalog, "events", &info) && (info.recovered || info.tail_bytes)) {
-            rc = TEAL_CORRUPT;
-            e.message = "native file requires recovery inspection with teal info";
+        rc = auk_catalog_file(db->catalog, "events", path, NULL, &e);
+        auk_storage_info info;
+        if (!rc && !auk_catalog_info(db->catalog, "events", &info) && (info.recovered || info.tail_bytes)) {
+            rc = AUK_CORRUPT;
+            e.message = "native file requires recovery inspection with auk info";
         }
     }
     if (rc) {
         dc_release(db);
-        return failure(error, e.message ? e.message : teal_status_string(rc));
+        return failure(error, e.message ? e.message : auk_status_string(rc));
     }
     *out = &db->handle;
     return DuckDBSuccess;
@@ -184,22 +184,22 @@ void duckdb_disconnect(duckdb_connection *conn) {
     dc_session_release(c);
     *conn = NULL;
 }
-duckdb_state teal_duckdb_register_file(duckdb_connection h, const char *name, const char *path,
+duckdb_state auk_duckdb_register_file(duckdb_connection h, const char *name, const char *path,
                                        const char *csv_types, char **error) {
     if (error) *error = NULL;
     if (!h || !name || !path) return failure(error, "missing connection, name or path");
     dc_database *db = dc_conn(h)->db;
-    teal_error e = {0};
+    auk_error e = {0};
     if (pthread_rwlock_wrlock(&db->lock)) return failure(error, "catalog lock unavailable");
-    teal_status rc = dc_conn(h)->state == DC_IDLE ? teal_catalog_file(db->catalog, name, path, csv_types, &e)
-                                                  : TEAL_INCOMPATIBLE;
-    teal_storage_info info;
-    if (!rc && !teal_catalog_info(db->catalog, name, &info) && (info.recovered || info.tail_bytes)) {
+    auk_status rc = dc_conn(h)->state == DC_IDLE ? auk_catalog_file(db->catalog, name, path, csv_types, &e)
+                                                  : AUK_INCOMPATIBLE;
+    auk_storage_info info;
+    if (!rc && !auk_catalog_info(db->catalog, name, &info) && (info.recovered || info.tail_bytes)) {
         r_remove_source(db->catalog, (size_t)db->catalog->n - 1);
-        rc = TEAL_CORRUPT;
-        e.message = "native file requires recovery inspection with teal info";
+        rc = AUK_CORRUPT;
+        e.message = "native file requires recovery inspection with auk info";
     }
     if (!rc) db->generation++;
     pthread_rwlock_unlock(&db->lock);
-    return rc ? failure(error, e.message ? e.message : teal_status_string(rc)) : DuckDBSuccess;
+    return rc ? failure(error, e.message ? e.message : auk_status_string(rc)) : DuckDBSuccess;
 }

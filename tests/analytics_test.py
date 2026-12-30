@@ -198,10 +198,14 @@ def analytic(tmp):
 
 with tempfile.TemporaryDirectory() as d:
     root=Path(d)
-    # Compiled by 0.1.0-preview.2 with the DuckDB profile, including
+    # Format-2 fixture with the Auk signature and a frozen DuckDB-profile payload including
     # a BIGINT parameter, UNION ALL, MIN and a widening integer SUM.
     frozen=root/"v2.plan"
-    frozen.write_bytes(zlib.decompress(base64.b64decode("eNoLcXX0CfBx9GNiYGCYUcXI0ObHWSUBZDczsDQxMDYxsP0fBZhgHQNjAwPT/z4Gxv8NoFAqQ1fwiIGpgYEZqIAJrIAtOT+nNDfPcAcDO7rKeQwKDQyKQMVA1AE0738bVgPvMSg1gdSwA81kaWBg+8fAhGQqRyOUbTQSY6OTgbmLgbGLgamNgR0YJdMYJIFh2cLAAWZLNTCwDi3v/GBgbAMAIEsS/Q==")))
+    frozen.write_bytes(zlib.decompress(base64.b64decode(
+        b"eJxzDPWOD/Bx9GNiYGCYUcXI0ObHWSUBZDczsDQxMDYxsP0fBZhgHQNjAwPT/z4Gxv8NoFAqQ1fwiIGpgYEZqIAJrIAt"
+        b"OT+nNDfPcAcDO7rKeQwKDQyKQMVA1AE0738bVgPvMSg1gdSwA81kaWBg+8fAhGQqRyOUbUQrHw9m0MnA3MXA2MXA1MbA"
+        b"DoySaQySwLBsYeAAs6UaGFgH2oGkgR8MjG0AfUQTFw=="
+    )))
     for exe in (CLI,RUNTIME):
         p=run("run","--plan",frozen,"--bind",2**63-1,exe=exe)
         check(p.stdout=="9223372036854775808,1\n",p.stdout)

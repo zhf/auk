@@ -117,6 +117,6 @@ int main(void) {
     windows(c);
     duckdb_disconnect(&c);
     duckdb_close(&db);
-    printf("Teal DISTINCT and window tests passed (%u assertions)\n", checks);
+    printf("Auk DISTINCT and window tests passed (%u assertions)\n", checks);
     return 0;
 }

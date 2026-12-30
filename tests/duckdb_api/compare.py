@@ -1,4 +1,4 @@
-"""Run identical client objects with either Teal or DuckDB in clean processes."""
+"""Run identical client objects with either Auk or DuckDB in clean processes."""
 import ctypes
 import hashlib
 import os

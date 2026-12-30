@@ -38,8 +38,8 @@ struct dc_chain {
 };
 
 static inline const dc_block *resolve(const branch *b, uint32_t id, size_t *offset) {
-    *offset = (id - 1) % TEAL_DEFAULT_BLOCK_ROWS;
-    return b->dir[(id - 1) / TEAL_DEFAULT_BLOCK_ROWS].block;
+    *offset = (id - 1) % AUK_DEFAULT_BLOCK_ROWS;
+    return b->dir[(id - 1) / AUK_DEFAULT_BLOCK_ROWS].block;
 }
 
 static inline uint32_t lookup_key(const branch *b, int64_t value) {
@@ -55,12 +55,12 @@ static inline uint32_t lookup_row(const branch *b, const dc_block *parent, size_
 }
 
 static dtype field_type(const input_path *path, unsigned field) {
-    return path->tables[field / TEAL_FIELDS]->store->types[field % TEAL_FIELDS];
+    return path->tables[field / AUK_FIELDS]->store->types[field % AUK_FIELDS];
 }
 
 static bool link_key(const input_path *path, unsigned a, unsigned b) {
-    unsigned k = b / TEAL_FIELDS;
-    return k && path->parent_key[k] == a && path->key[k] == b % TEAL_FIELDS;
+    unsigned k = b / AUK_FIELDS;
+    return k && path->parent_key[k] == a && path->key[k] == b % AUK_FIELDS;
 }
 
 /* Only conjunctions of non-throwing local comparisons and the original
@@ -94,9 +94,9 @@ static bool predicates(dc_chain *chain, unsigned id) {
     if (!r_same(type, rhs->type) && !(integral(type) && integral(rhs->type))) return false;
     cell bound;
     if (!dc_constant(q->program, q->args, rhs, &bound)) return false;
-    branch *b = chain->nodes + field / TEAL_FIELDS;
-    const column_store *table = path->tables[field / TEAL_FIELDS]->store;
-    unsigned col = field % TEAL_FIELDS;
+    branch *b = chain->nodes + field / AUK_FIELDS;
+    const column_store *table = path->tables[field / AUK_FIELDS]->store;
+    unsigned col = field % AUK_FIELDS;
     for (unsigned j = b->predicate; j; j = chain->terms[j].next) {
         const test *prev = chain->terms + j;
         if (prev->column == col && prev->op->op == n->op && !bound.is_null && !prev->bound.is_null &&
@@ -105,7 +105,7 @@ static bool predicates(dc_chain *chain, unsigned id) {
     }
     test *t = chain->terms + id;
     *t = (test){.op = n, .bound = bound, .column = col, .next = b->predicate};
-    t->simple = integral(type) || type.id == TEAL_DATE || type.id == TEAL_TIMESTAMP || type.id == TEAL_DECIMAL;
+    t->simple = integral(type) || type.id == AUK_DATE || type.id == AUK_TIMESTAMP || type.id == AUK_DECIMAL;
     if (dc_coded(table, col) && (n->op == OP_EQ || n->op == OP_NE) && !bound.is_null) {
         t->coded = true;
         t->word = dc_find_word(&table->dict, bound);
@@ -258,7 +258,7 @@ static bool fill_interval(const build_job *job, const dc_block *block, size_t pa
         bool keep = ((uint64_t)v - low <= span) & (!child || lookup_row(child, block, i) != 0);
         size_t slot = (uint64_t)dc_number(keys, i) - b->base;
         if (b->keys) b->keys[slot] = keep;
-        else b->heads[slot] = keep ? (uint32_t)(page * TEAL_DEFAULT_BLOCK_ROWS + i + 1) : 0;
+        else b->heads[slot] = keep ? (uint32_t)(page * AUK_DEFAULT_BLOCK_ROWS + i + 1) : 0;
     }
     return true;
 }
@@ -284,7 +284,7 @@ static void *fill_heads(void *ctx) {
                 job->duplicate = true;
                 return NULL;
             }
-            b->heads[slot] = (uint32_t)(page * TEAL_DEFAULT_BLOCK_ROWS + i + 1);
+            b->heads[slot] = (uint32_t)(page * AUK_DEFAULT_BLOCK_ROWS + i + 1);
         }
     }
     return NULL;
@@ -295,13 +295,13 @@ static void *fill_heads(void *ctx) {
  * time and replay ordinary execution if any probe needs expansion. */
 static bool composite_key(dc_chain *chain, unsigned k) {
     const input_path *p = chain->q->path;
-    if (p->parent_key[k] >= TEAL_FIELDS) return false;
+    if (p->parent_key[k] >= AUK_FIELDS) return false;
     for (unsigned j = 0; j < chain->checks; j++) {
         equality e = chain->extra[j];
-        unsigned root = e.a < TEAL_FIELDS ? e.a : e.b;
-        unsigned build = e.a < TEAL_FIELDS ? e.b : e.a;
-        if (root < TEAL_FIELDS && build / TEAL_FIELDS == k) {
-            chain->nodes[k].second = build % TEAL_FIELDS + 1;
+        unsigned root = e.a < AUK_FIELDS ? e.a : e.b;
+        unsigned build = e.a < AUK_FIELDS ? e.b : e.a;
+        if (root < AUK_FIELDS && build / AUK_FIELDS == k) {
+            chain->nodes[k].second = build % AUK_FIELDS + 1;
             chain->nodes[k].other = root;
             chain->extra[j] = chain->extra[--chain->checks];
             return true;
@@ -313,9 +313,9 @@ static bool composite_key(dc_chain *chain, unsigned k) {
 static bool build_keys(dc_chain *chain, unsigned k) {
     const input_path *path = chain->q->path;
     const column_store *store = path->tables[k]->store;
-    unsigned col = path->key[k], parent = path->parent_key[k] / TEAL_FIELDS;
+    unsigned col = path->key[k], parent = path->parent_key[k] / AUK_FIELDS;
     branch *node = chain->nodes + k;
-    node->field = path->parent_key[k] % TEAL_FIELDS;
+    node->field = path->parent_key[k] % AUK_FIELDS;
     if (!integral(store->types[col]) || !integral(path->tables[parent]->store->types[node->field])) return false;
     workspace *w = chain->q->work;
     const dc_index *idx = store->access[col];
@@ -326,9 +326,9 @@ static bool build_keys(dc_chain *chain, unsigned k) {
         node->dir = idx->dir;
         node->blocks = idx->blocks;
     } else {
-        teal_block range = {0};
+        auk_block range = {0};
         for (const dc_block *b = store->first; b; b = b->next) {
-            const teal_block *key = &b->columns[col].index;
+            const auk_block *key = &b->columns[col].index;
             if (key->has_key) {
                 index_key(&range, key->min);
                 index_key(&range, key->max);
@@ -356,7 +356,7 @@ static bool build_keys(dc_chain *chain, unsigned k) {
         node->heads = idx->heads;
     } else {
         if (!idx && node->blocks) {
-            if (node->blocks >= UINT32_MAX / TEAL_DEFAULT_BLOCK_ROWS) return false;
+            if (node->blocks >= UINT32_MAX / AUK_DEFAULT_BLOCK_ROWS) return false;
             index_block *dir = r_reserve(w, node->blocks * sizeof(*dir));
             if (!dir) return false;
             node->dir = dir;
@@ -395,15 +395,15 @@ static unsigned group_anchor(const batch_query *q) {
     unsigned field = p->slots[s->groups[0]];
     if (field >= R_DERIVED) return 0;
     for (unsigned k = 1; k < p->count; k++) {
-        if (field != k * TEAL_FIELDS + p->key[k] && field != p->parent_key[k]) continue;
+        if (field != k * AUK_FIELDS + p->key[k] && field != p->parent_key[k]) continue;
         bool covers = true;
         for (unsigned j = 1; j < s->ngroup; j++) {
             if (q->options->group[j]) return 0;
             unsigned origin = p->slots[s->groups[j]];
             if (origin == field) continue;
-            unsigned ancestor = origin / TEAL_FIELDS;
+            unsigned ancestor = origin / AUK_FIELDS;
             if (ancestor >= p->count) return 0;
-            while (ancestor > k) ancestor = p->parent_key[ancestor] / TEAL_FIELDS;
+            while (ancestor > k) ancestor = p->parent_key[ancestor] / AUK_FIELDS;
             if (ancestor != k) {
                 covers = false;
                 break;
@@ -436,10 +436,10 @@ dc_chain *dc_build_chain(const batch_query *q, bool carry, uint64_t *scanned) {
     chain->anchor = group_anchor(q);
     if (chain->anchor) {
         for (unsigned j = 1; j < q->step->ngroup; j++) {
-            unsigned k = q->path->slots[q->step->groups[j]] / TEAL_FIELDS;
+            unsigned k = q->path->slots[q->step->groups[j]] / AUK_FIELDS;
             while (k > chain->anchor) {
                 chain->restore |= 1u << k;
-                k = q->path->parent_key[k] / TEAL_FIELDS;
+                k = q->path->parent_key[k] / AUK_FIELDS;
             }
         }
     }
@@ -470,7 +470,7 @@ static uint32_t refine(const branch *b, const dc_block *block, size_t i, uint32_
     uint32_t result = 0;
     while (id) {
         size_t offset;
-        const index_block *entry = b->dir + (id - 1) / TEAL_DEFAULT_BLOCK_ROWS;
+        const index_block *entry = b->dir + (id - 1) / AUK_DEFAULT_BLOCK_ROWS;
         const dc_block *page = resolve(b, id, &offset);
         const dc_column *key = page->columns + b->second - 1;
         const uint32_t *links = b->index->next + entry->start;
@@ -503,9 +503,9 @@ static uint32_t refine(const branch *b, const dc_block *block, size_t i, uint32_
 
 static bool value_at(const dc_chain *chain, unsigned field, const dc_block *block, size_t i, const uint32_t *ids,
                      int64_t *value) {
-    unsigned k = field / TEAL_FIELDS;
+    unsigned k = field / AUK_FIELDS;
     if (k) block = resolve(chain->nodes + k, ids[k * DC_LANES], &i);
-    const dc_column *col = block->columns + field % TEAL_FIELDS;
+    const dc_column *col = block->columns + field % AUK_FIELDS;
     *value = dc_number(col, i);
     return !col->index.has_null || present(col, i);
 }
@@ -560,7 +560,7 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
             /* The block bounds prove every dense subscript is in range.
              * A zero entry still rejects a missing or filtered key. */
             const dc_column *keys = block->columns + lead->field;
-            const teal_block *range = &keys->index;
+            const auk_block *range = &keys->index;
             if (lead->heads && range->has_key && !range->has_null &&
                 (uint64_t)range->min - lead->base < lead->size && (uint64_t)range->max - lead->base < lead->size) {
                 while (i < block->count && matches < DC_LANES) {
@@ -642,7 +642,7 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
             if (j != root->actions) continue;
             /* Parents were filtered against their children at build time. */
             for (unsigned k = 1; k < path->count; k++) {
-                unsigned parent = path->parent_key[k] / TEAL_FIELDS;
+                unsigned parent = path->parent_key[k] / AUK_FIELDS;
                 if (!parent) continue;
                 size_t offset;
                 const dc_block *p = resolve(chain->nodes + parent, lane[parent * DC_LANES], &offset);
@@ -656,13 +656,13 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
 }
 
 void dc_chain_gather(const dc_chain *chain, const uint32_t *ids, unsigned field, dc_vector *v, size_t count) {
-    unsigned k = field / TEAL_FIELDS;
+    unsigned k = field / AUK_FIELDS;
     v->data = v->values;
     v->nullable = false;
     for (size_t j = 0; j < count; j++) {
         size_t offset;
         const dc_block *block = resolve(chain->nodes + k, ids[k * DC_LANES + j], &offset);
-        const dc_column *col = block->columns + field % TEAL_FIELDS;
+        const dc_column *col = block->columns + field % AUK_FIELDS;
         bool missing = col->index.has_null && !present(col, offset);
         v->nullable |= missing;
         v->nulls[j] = missing;
@@ -684,7 +684,7 @@ bool dc_chain_restore(const dc_chain *chain, int64_t key, cell *fields) {
     if (!ids[start]) return false;
     for (unsigned k = start + 1; k < p->count; k++) {
         if (!(chain->restore & (1u << k))) continue;
-        unsigned parent = p->parent_key[k] / TEAL_FIELDS;
+        unsigned parent = p->parent_key[k] / AUK_FIELDS;
         if (!ids[parent]) continue;
         size_t offset;
         const dc_block *block = resolve(chain->nodes + parent, ids[parent], &offset);
@@ -693,7 +693,7 @@ bool dc_chain_restore(const dc_chain *chain, int64_t key, cell *fields) {
         ids[k] = location(b, lookup_row(b, block, offset), dc_number(keys, offset));
     }
     for (unsigned j = 0; j < s->ngroup; j++) {
-        unsigned col = s->groups[j], field = p->slots[col], k = field / TEAL_FIELDS;
+        unsigned col = s->groups[j], field = p->slots[col], k = field / AUK_FIELDS;
         if (field == p->slots[s->groups[0]]) {
             fields[col] = (cell){.as.i = key};
             continue;
@@ -702,7 +702,7 @@ bool dc_chain_restore(const dc_chain *chain, int64_t key, cell *fields) {
         if (!ids[k]) return false;
         const dc_block *block = resolve(chain->nodes + k, ids[k], &offset);
         fields[col] =
-            dc_read(p->tables[k]->store, block->columns + field % TEAL_FIELDS, field % TEAL_FIELDS, offset);
+            dc_read(p->tables[k]->store, block->columns + field % AUK_FIELDS, field % AUK_FIELDS, offset);
     }
     return true;
 }

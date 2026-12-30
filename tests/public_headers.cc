@@ -1,17 +1,17 @@
-#include "teal.h"
-#include "teal_catalog.h"
-#include "teal_arrow.h"
+#include "auk.h"
+#include "auk_catalog.h"
+#include "auk_arrow.h"
 #include <type_traits>
 
-static_assert(std::is_standard_layout<teal_datum>::value);
-static_assert(std::is_standard_layout<teal_schema>::value);
+static_assert(std::is_standard_layout<auk_datum>::value);
+static_assert(std::is_standard_layout<auk_schema>::value);
 static_assert(std::is_standard_layout<ArrowArrayStream>::value);
-static_assert(sizeof(teal_datum) == 16);
+static_assert(sizeof(auk_datum) == 16);
 
 int main() {
-    teal_catalog *catalog = nullptr;
-    teal_status rc = teal_catalog_create(&catalog);
-    if (rc != TEAL_OK) return 1;
-    teal_catalog_destroy(catalog);
+    auk_catalog *catalog = nullptr;
+    auk_status rc = auk_catalog_create(&catalog);
+    if (rc != AUK_OK) return 1;
+    auk_catalog_destroy(catalog);
     return 0;
 }

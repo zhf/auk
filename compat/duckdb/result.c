@@ -28,8 +28,8 @@ typedef struct {
     duckdb_error_type error;
     duckdb_statement_type kind;
     char message[DC_MESSAGE];
-    teal_schema schema;
-    column cols[TEAL_FIELDS];
+    auk_schema schema;
+    column cols[AUK_FIELDS];
     size_t rows, next_chunk, capacity, changed, vector_bytes;
     bool legacy, chunks, prepared, returning;
 } result_set;
@@ -45,7 +45,7 @@ typedef struct {
     struct _duckdb_data_chunk handle;
     result_set *set;
     size_t count;
-    vector_view views[TEAL_FIELDS];
+    vector_view views[AUK_FIELDS];
     bool writable;
 } chunk_view;
 
@@ -60,26 +60,26 @@ typedef struct {
 static const struct {
     duckdb_type id;
     size_t width;
-} formats[] = {[TEAL_INTEGER] = {DUCKDB_TYPE_INTEGER, 4},
-               [TEAL_BIGINT] = {DUCKDB_TYPE_BIGINT, 8},
-               [TEAL_SQLNULL] = {DUCKDB_TYPE_SQLNULL, 8},
-               [TEAL_TIME] = {DUCKDB_TYPE_TIME, 8},
-               [TEAL_TIMESTAMP_NS] = {DUCKDB_TYPE_TIMESTAMP_NS, 8},
-               [TEAL_SMALLINT] = {DUCKDB_TYPE_SMALLINT, 2},
-               [TEAL_HUGEINT] = {DUCKDB_TYPE_HUGEINT, sizeof(duckdb_hugeint)},
-               [TEAL_TEXT] = {DUCKDB_TYPE_VARCHAR, sizeof(duckdb_string_t)},
-               [TEAL_DOUBLE] = {DUCKDB_TYPE_DOUBLE, sizeof(double)},
-               [TEAL_FLOAT] = {DUCKDB_TYPE_FLOAT, sizeof(float)},
-               [TEAL_TIMESTAMP_TZ] = {DUCKDB_TYPE_TIMESTAMP_TZ, sizeof(duckdb_timestamp)},
-               [TEAL_BOOLEAN] = {DUCKDB_TYPE_BOOLEAN, sizeof(bool)},
-               [TEAL_DATE] = {DUCKDB_TYPE_DATE, sizeof(duckdb_date)},
-               [TEAL_TIMESTAMP] = {DUCKDB_TYPE_TIMESTAMP, sizeof(duckdb_timestamp)},
-               [TEAL_DECIMAL] = {DUCKDB_TYPE_DECIMAL, 0}};
+} formats[] = {[AUK_INTEGER] = {DUCKDB_TYPE_INTEGER, 4},
+               [AUK_BIGINT] = {DUCKDB_TYPE_BIGINT, 8},
+               [AUK_SQLNULL] = {DUCKDB_TYPE_SQLNULL, 8},
+               [AUK_TIME] = {DUCKDB_TYPE_TIME, 8},
+               [AUK_TIMESTAMP_NS] = {DUCKDB_TYPE_TIMESTAMP_NS, 8},
+               [AUK_SMALLINT] = {DUCKDB_TYPE_SMALLINT, 2},
+               [AUK_HUGEINT] = {DUCKDB_TYPE_HUGEINT, sizeof(duckdb_hugeint)},
+               [AUK_TEXT] = {DUCKDB_TYPE_VARCHAR, sizeof(duckdb_string_t)},
+               [AUK_DOUBLE] = {DUCKDB_TYPE_DOUBLE, sizeof(double)},
+               [AUK_FLOAT] = {DUCKDB_TYPE_FLOAT, sizeof(float)},
+               [AUK_TIMESTAMP_TZ] = {DUCKDB_TYPE_TIMESTAMP_TZ, sizeof(duckdb_timestamp)},
+               [AUK_BOOLEAN] = {DUCKDB_TYPE_BOOLEAN, sizeof(bool)},
+               [AUK_DATE] = {DUCKDB_TYPE_DATE, sizeof(duckdb_date)},
+               [AUK_TIMESTAMP] = {DUCKDB_TYPE_TIMESTAMP, sizeof(duckdb_timestamp)},
+               [AUK_DECIMAL] = {DUCKDB_TYPE_DECIMAL, 0}};
 enum { FORMATS = sizeof(formats) / sizeof(formats[0]) };
 
 duckdb_type dc_type(dtype t) { return t.id < FORMATS ? formats[t.id].id : DUCKDB_TYPE_INVALID; }
 static unsigned physical_width(dtype t) {
-    if (t.id != TEAL_DECIMAL) return (unsigned)formats[t.id].width;
+    if (t.id != AUK_DECIMAL) return (unsigned)formats[t.id].width;
     return t.precision <= 4 ? 2 : t.precision <= 9 ? 4 : t.precision <= 18 ? 8 : 16;
 }
 static unsigned type_id(duckdb_type id) {
@@ -156,22 +156,22 @@ void duckdb_destroy_result(duckdb_result *r) {
     release(get(r));
     *r = (duckdb_result){0};
 }
-duckdb_error_type dc_error_type(teal_status rc) {
+duckdb_error_type dc_error_type(auk_status rc) {
     switch (rc) {
-    case TEAL_OK: return DUCKDB_ERROR_INVALID;
-    case TEAL_SYNTAX: return DUCKDB_ERROR_PARSER;
-    case TEAL_BINDING: return DUCKDB_ERROR_BINDER;
-    case TEAL_CATALOG_ERROR: return DUCKDB_ERROR_CATALOG;
-    case TEAL_CONVERSION: return DUCKDB_ERROR_CONVERSION;
-    case TEAL_NUMERIC_RANGE:
-    case TEAL_OVERFLOW: return DUCKDB_ERROR_OUT_OF_RANGE;
-    case TEAL_NO_MEMORY:
-    case TEAL_RESOURCE_LIMIT: return DUCKDB_ERROR_OUT_OF_MEMORY;
-    case TEAL_IO:
-    case TEAL_SPILL_IO: return DUCKDB_ERROR_IO;
-    case TEAL_CORRUPT: return DUCKDB_ERROR_DATA_CORRUPTION;
-    case TEAL_READ_ONLY: return DUCKDB_ERROR_PERMISSION;
-    case TEAL_INCOMPATIBLE: return DUCKDB_ERROR_NOT_IMPLEMENTED;
+    case AUK_OK: return DUCKDB_ERROR_INVALID;
+    case AUK_SYNTAX: return DUCKDB_ERROR_PARSER;
+    case AUK_BINDING: return DUCKDB_ERROR_BINDER;
+    case AUK_CATALOG_ERROR: return DUCKDB_ERROR_CATALOG;
+    case AUK_CONVERSION: return DUCKDB_ERROR_CONVERSION;
+    case AUK_NUMERIC_RANGE:
+    case AUK_OVERFLOW: return DUCKDB_ERROR_OUT_OF_RANGE;
+    case AUK_NO_MEMORY:
+    case AUK_RESOURCE_LIMIT: return DUCKDB_ERROR_OUT_OF_MEMORY;
+    case AUK_IO:
+    case AUK_SPILL_IO: return DUCKDB_ERROR_IO;
+    case AUK_CORRUPT: return DUCKDB_ERROR_DATA_CORRUPTION;
+    case AUK_READ_ONLY: return DUCKDB_ERROR_PERMISSION;
+    case AUK_INCOMPATIBLE: return DUCKDB_ERROR_NOT_IMPLEMENTED;
     default: return DUCKDB_ERROR_INVALID_INPUT;
     }
 }
@@ -182,18 +182,18 @@ duckdb_state dc_fail(duckdb_result *out, duckdb_error_type type, const char *mes
         if (s) {
             atomic_init(&s->refs, 1);
             s->error = type;
-            snprintf(s->message, sizeof(s->message), "%s", message ? message : "Teal query failed");
+            snprintf(s->message, sizeof(s->message), "%s", message ? message : "Auk query failed");
             out->internal_data = s;
             out->deprecated_error_message = s->message;
         }
     }
     return DuckDBError;
 }
-duckdb_state dc_status(duckdb_result *out, teal_status rc, const teal_error *e) {
+duckdb_state dc_status(duckdb_result *out, auk_status rc, const auk_error *e) {
     char buf[DC_MESSAGE];
     if (e && e->message)
-        snprintf(buf, sizeof(buf), "%s: %s (byte %zu)", teal_catalog_error_class(rc), e->message, e->offset);
-    else snprintf(buf, sizeof(buf), "%s", teal_status_string(rc));
+        snprintf(buf, sizeof(buf), "%s: %s (byte %zu)", auk_catalog_error_class(rc), e->message, e->offset);
+    else snprintf(buf, sizeof(buf), "%s", auk_status_string(rc));
     return dc_fail(out, dc_error_type(rc), buf);
 }
 const char *duckdb_result_error(duckdb_result *r) {
@@ -259,11 +259,11 @@ bool *duckdb_nullmask_data(duckdb_result *r, idx_t col) {
     return v ? v->missing : NULL;
 }
 
-static teal_status reserve_rows(result_set *s, size_t count, size_t budget) {
-    if (count <= s->capacity) return TEAL_OK;
+static auk_status reserve_rows(result_set *s, size_t count, size_t budget) {
+    if (count <= s->capacity) return AUK_OK;
     size_t cap = s->capacity ? s->capacity : 16;
     while (cap < count) {
-        if (cap > SIZE_MAX / 32) return TEAL_RESOURCE_LIMIT;
+        if (cap > SIZE_MAX / 32) return AUK_RESOURCE_LIMIT;
         cap *= 2;
     }
     /* A direct projection accounts for all fixed vector capacity. The
@@ -276,28 +276,28 @@ static teal_status reserve_rows(result_set *s, size_t count, size_t budget) {
         }
         size_t masks = ((cap + 63) / 64) * sizeof(uint64_t);
         if (masks > budget / s->schema.count || cap > (budget - masks * s->schema.count) / stride)
-            return TEAL_RESOURCE_LIMIT;
+            return AUK_RESOURCE_LIMIT;
         s->vector_bytes = masks * s->schema.count + cap * stride;
     }
     for (unsigned i = 0; i < s->schema.count; i++) {
         column *c = s->cols + i;
         void *p = realloc(c->data, c->width * cap);
-        if (!p) return TEAL_NO_MEMORY;
+        if (!p) return AUK_NO_MEMORY;
         c->data = p;
         p = realloc(c->missing, cap * sizeof(bool));
-        if (!p) return TEAL_NO_MEMORY;
+        if (!p) return AUK_NO_MEMORY;
         c->missing = p;
         p = realloc(c->valid, ((cap + 63) / 64) * sizeof(uint64_t));
-        if (!p) return TEAL_NO_MEMORY;
+        if (!p) return AUK_NO_MEMORY;
         c->valid = p;
         if (c->id == DUCKDB_TYPE_VARCHAR) {
             p = realloc(c->strings, cap * sizeof(char *));
-            if (!p) return TEAL_NO_MEMORY;
+            if (!p) return AUK_NO_MEMORY;
             c->strings = p;
         }
     }
     s->capacity = cap;
-    return TEAL_OK;
+    return AUK_OK;
 }
 static duckdb_string_t pack_string(char *text, uint32_t length) {
     duckdb_string_t str = {0};
@@ -310,7 +310,7 @@ static duckdb_string_t pack_string(char *text, uint32_t length) {
     return str;
 }
 
-static teal_status append(result_set *s, const cell *row) {
+static auk_status append(result_set *s, const cell *row) {
     if (s->rows == s->capacity) TRY(reserve_rows(s, s->rows + 1, SIZE_MAX));
     size_t i = s->rows++;
     /* A later allocation failure can destroy this partially written row. */
@@ -329,7 +329,7 @@ static teal_status append(result_set *s, const cell *row) {
         switch (c->id) {
         case DUCKDB_TYPE_VARCHAR: {
             char *text = dc_copy(v.as.text, v.length);
-            if (!text) return TEAL_NO_MEMORY;
+            if (!text) return AUK_NO_MEMORY;
             c->strings[i] = text;
             ((duckdb_string_t *)c->data)[i] = pack_string(text, v.length);
             break;
@@ -348,12 +348,12 @@ static teal_status append(result_set *s, const cell *row) {
             else ((int64_t *)c->data)[i] = v.as.i;
         }
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Convert only once. Both legacy getters and chunk views read these arrays.
  * No result depends on the statement, its parameter buffers or the catalog. */
-static result_set *new_result(const dc_statement *stmt, const teal_schema *schema, idx_t changed) {
+static result_set *new_result(const dc_statement *stmt, const auk_schema *schema, idx_t changed) {
     result_set *set = calloc(1, sizeof(*set));
     if (!set) return NULL;
     atomic_init(&set->refs, 1);
@@ -364,11 +364,11 @@ static result_set *new_result(const dc_statement *stmt, const teal_schema *schem
     else if (stmt->command || stmt->kind == DUCKDB_STATEMENT_TYPE_DROP) {
         set->schema.count = 1;
         strcpy(set->schema.fields[0].name, "Success");
-        set->schema.fields[0].type = KIND(TEAL_BOOLEAN);
+        set->schema.fields[0].type = KIND(AUK_BOOLEAN);
     } else {
         set->schema.count = 1;
         strcpy(set->schema.fields[0].name, "Count");
-        set->schema.fields[0].type = KIND(TEAL_BIGINT);
+        set->schema.fields[0].type = KIND(AUK_BIGINT);
     }
     for (unsigned j = 0; j < set->schema.count; j++) {
         column *c = set->cols + j;
@@ -376,7 +376,7 @@ static result_set *new_result(const dc_statement *stmt, const teal_schema *schem
         c->id = dc_type(c->type);
         c->width = physical_width(c->type);
         if (schema && stmt->kind == DUCKDB_STATEMENT_TYPE_SELECT) {
-            const teal_program *p = stmt->program;
+            const auk_program *p = stmt->program;
             const stage *s = p->steps + p->stages - 1;
             unsigned id = s->values[j];
             if (!s->concat && id) {
@@ -517,26 +517,26 @@ bool dc_write_columns(column_sink *sink, const dc_vector *const *values, size_t 
     return true;
 }
 
-teal_status dc_return_start(duckdb_result *out, const dc_statement *stmt) {
-    if (!out) return TEAL_OK;
+auk_status dc_return_start(duckdb_result *out, const dc_statement *stmt) {
+    if (!out) return AUK_OK;
     result_set *r = new_result(stmt, dc_output_schema(stmt->returning), 0);
-    if (!r) return TEAL_NO_MEMORY;
+    if (!r) return AUK_NO_MEMORY;
     r->returning = true;
     out->internal_data = r;
     out->deprecated_column_count = r->schema.count;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status dc_return_row(duckdb_result *out, const cell *row) { return out ? append(get(out), row) : TEAL_OK; }
+auk_status dc_return_row(duckdb_result *out, const cell *row) { return out ? append(get(out), row) : AUK_OK; }
 
-teal_status dc_result(duckdb_result *out, const dc_statement *stmt, teal_output *rows, idx_t changed) {
-    if (!out) return TEAL_OK;
-    result_set *set = new_result(stmt, teal_output_schema(rows), changed);
-    if (!set) return TEAL_NO_MEMORY;
-    teal_status rc = TEAL_OK;
+auk_status dc_result(duckdb_result *out, const dc_statement *stmt, auk_output *rows, idx_t changed) {
+    if (!out) return AUK_OK;
+    result_set *set = new_result(stmt, auk_output_schema(rows), changed);
+    if (!set) return AUK_NO_MEMORY;
+    auk_status rc = AUK_OK;
     if (rows) {
         const cell *row = NULL;
-        while (!(rc = teal_output_next(rows, &row)) && row) {
+        while (!(rc = auk_output_next(rows, &row)) && row) {
             rc = append(set, row);
             if (rc) break;
         }
@@ -552,7 +552,7 @@ teal_status dc_result(duckdb_result *out, const dc_statement *stmt, teal_output 
     }
     out->internal_data = set;
     out->deprecated_column_count = set->schema.count;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 static bool missing(duckdb_result *r, idx_t col, idx_t row) {
@@ -688,7 +688,7 @@ duckdb_string duckdb_value_string(duckdb_result *r, idx_t col, idx_t row) {
     column *c = get_column(r, col);
     char in[R_SCRATCH], out[R_SCRATCH];
     cell text, v = read_value(c, row, in);
-    if (r_cast(v, c->type, KIND(TEAL_TEXT), &text, out, true)) return (duckdb_string){0};
+    if (r_cast(v, c->type, KIND(AUK_TEXT), &text, out, true)) return (duckdb_string){0};
     char *copy = dc_copy(text.as.text, text.length);
     return (duckdb_string){copy, copy ? text.length : 0};
 }
@@ -812,7 +812,7 @@ const char *duckdb_error_data_message(duckdb_error_data h) {
 /* Owned chunks share the result vector layout and destructor, with a
  * fixed allocation independent of the current logical row count. */
 duckdb_data_chunk duckdb_create_data_chunk(duckdb_logical_type *types, idx_t count) {
-    if (!types || !count || count > TEAL_FIELDS) return NULL;
+    if (!types || !count || count > AUK_FIELDS) return NULL;
     result_set *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     atomic_init(&s->refs, 1);
@@ -886,7 +886,7 @@ void duckdb_vector_assign_string_element_len(duckdb_vector h, idx_t i, const cha
     column *c = v->col;
     duckdb_string_t str = {0};
     char *owned = NULL;
-    bool ok = teal_valid_utf8(text, n);
+    bool ok = auk_valid_utf8(text, n);
     if (ok && n <= sizeof(str.value.inlined.inlined)) {
         str.value.inlined.length = (uint32_t)n;
         memcpy(str.value.inlined.inlined, text, n);
@@ -925,22 +925,22 @@ bool dc_chunk_columns(duckdb_data_chunk h, const column_store *t, dc_chunk_input
     return true;
 }
 
-teal_status dc_read_chunk(duckdb_data_chunk h, idx_t j, idx_t i, dtype to, cell *out, char *buf) {
+auk_status dc_read_chunk(duckdb_data_chunk h, idx_t j, idx_t i, dtype to, cell *out, char *buf) {
     chunk_view *v = h->internal_ptr;
     vector_view *view = v->views + j;
     column *c = view->col;
     size_t at = view->first + i;
-    if (view->failed) return TEAL_INPUT;
+    if (view->failed) return AUK_INPUT;
     if (!duckdb_validity_row_is_valid(c->valid, at)) {
         *out = (cell){.is_null = 1};
-        return TEAL_OK;
+        return AUK_OK;
     }
     cell value = read_value(c, at, buf);
     if (c->id == DUCKDB_TYPE_VARCHAR) value.as.text = duckdb_string_t_data((duckdb_string_t *)c->data + at);
     TRY(r_valid_span(c->type, value));
     if (r_same(c->type, to)) {
         *out = value;
-        return TEAL_OK;
+        return AUK_OK;
     }
     TRY(dc_assign(value, c->type, to, out, buf));
     return r_valid_span(to, *out);

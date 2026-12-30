@@ -29,7 +29,7 @@ def check(ok, message):
 
 
 def call(name, types, *args):
-    func = getattr(lib, "teal_" + name)
+    func = getattr(lib, "auk_" + name)
     func.argtypes = types
     func.restype = None if name.endswith("destroy") else ct.c_int
     rc = func(*args)

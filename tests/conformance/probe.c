@@ -1,43 +1,43 @@
 /* One process per case and mode. Keep type, NULL and error status separate
  * from display strings, including empty text and the literal string NULL. */
-#include "teal_catalog.h"
+#include "auk_catalog.h"
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
-static const char *category(teal_status status) {
+static const char *category(auk_status status) {
     switch (status) {
-    case TEAL_SQL_ARGUMENT:
+    case AUK_SQL_ARGUMENT:
         return "invalid_input";
-    case TEAL_SYNTAX:
+    case AUK_SYNTAX:
         return "parser";
-    case TEAL_BINDING:
+    case AUK_BINDING:
         return "binder";
-    case TEAL_INPUT:
+    case AUK_INPUT:
         return "input";
-    case TEAL_CONVERSION:
+    case AUK_CONVERSION:
         return "conversion";
-    case TEAL_CATALOG_ERROR:
+    case AUK_CATALOG_ERROR:
         return "catalog";
-    case TEAL_OVERFLOW:
-    case TEAL_NUMERIC_RANGE:
+    case AUK_OVERFLOW:
+    case AUK_NUMERIC_RANGE:
         return "range";
-    case TEAL_DIVIDE_BY_ZERO:
+    case AUK_DIVIDE_BY_ZERO:
         return "division";
-    case TEAL_RESOURCE_LIMIT:
+    case AUK_RESOURCE_LIMIT:
         return "resource";
-    case TEAL_ARGUMENT_COUNT:
+    case AUK_ARGUMENT_COUNT:
         return "parameters";
     default:
         return "internal";
     }
 }
 
-static void print_value(teal_dtype t, teal_datum x) {
+static void print_value(auk_dtype t, auk_datum x) {
     if (x.is_null) {
         fputs("NULL", stdout);
-    } else if (t.id == TEAL_TEXT) {
+    } else if (t.id == AUK_TEXT) {
         static const char digits[] = "0123456789abcdef";
         putchar('x');
         for (uint32_t i = 0; i < x.length; ++i) {
@@ -45,9 +45,9 @@ static void print_value(teal_dtype t, teal_datum x) {
             putchar(digits[v >> 4]);
             putchar(digits[v & 15]);
         }
-    } else if (t.id == TEAL_HUGEINT || (t.id == TEAL_DECIMAL && t.precision > 18)) {
+    } else if (t.id == AUK_HUGEINT || (t.id == AUK_DECIMAL && t.precision > 18)) {
         fwrite(x.as.text, 1, x.length, stdout);
-    } else if (t.id == TEAL_DOUBLE || t.id == TEAL_FLOAT) {
+    } else if (t.id == AUK_DOUBLE || t.id == AUK_FLOAT) {
         printf("%.17g", x.as.real);
     } else {
         /* Decimals use the coefficient, temporal types use the Unix epoch. */
@@ -55,38 +55,38 @@ static void print_value(teal_dtype t, teal_datum x) {
     }
 }
 
-static teal_status read_rows(teal_output *out) {
-    const teal_schema *s = teal_output_schema(out);
+static auk_status read_rows(auk_output *out) {
+    const auk_schema *s = auk_output_schema(out);
     for (uint32_t i = 0; i < s->count; ++i) {
-        teal_dtype t = s->fields[i].type;
+        auk_dtype t = s->fields[i].type;
         if (i)
             putchar('\t');
-        if (t.id == TEAL_SQLNULL)
+        if (t.id == AUK_SQLNULL)
             fputs("\"NULL\"", stdout);
-        else if (t.id == TEAL_TIMESTAMP_NS)
+        else if (t.id == AUK_TIMESTAMP_NS)
             fputs("timestamp_ns", stdout);
-        else if (t.id == TEAL_TIME)
+        else if (t.id == AUK_TIME)
             fputs("time", stdout);
-        else if (t.id == TEAL_SMALLINT)
+        else if (t.id == AUK_SMALLINT)
             fputs("smallint", stdout);
-        else if (t.id == TEAL_INTEGER)
+        else if (t.id == AUK_INTEGER)
             fputs("integer", stdout);
-        else if (t.id == TEAL_FLOAT)
+        else if (t.id == AUK_FLOAT)
             fputs("float", stdout);
-        else if (t.id == TEAL_TIMESTAMP_TZ)
+        else if (t.id == AUK_TIMESTAMP_TZ)
             fputs("timestamp with time zone", stdout);
-        else if (t.id == TEAL_HUGEINT)
+        else if (t.id == AUK_HUGEINT)
             fputs("hugeint", stdout);
-        else if (t.id == TEAL_DECIMAL)
+        else if (t.id == AUK_DECIMAL)
             printf("decimal(%u,%u)", (unsigned)t.precision, (unsigned)t.scale);
         else
-            fputs(teal_type_name((teal_type)t.id), stdout);
+            fputs(auk_type_name((auk_type)t.id), stdout);
     }
     putchar('\n');
     for (;;) {
-        const teal_datum *row;
-        teal_status rc = teal_output_next(out, &row);
-        if (rc != TEAL_OK || !row)
+        const auk_datum *row;
+        auk_status rc = auk_output_next(out, &row);
+        if (rc != AUK_OK || !row)
             return rc;
         for (uint32_t i = 0; i < s->count; ++i) {
             if (i)
@@ -100,14 +100,14 @@ static teal_status read_rows(teal_output *out) {
 int main(int argc, char **argv) {
     if (argc < 3)
         return 2;
-    teal_compile_options policy = {0};
+    auk_compile_options policy = {0};
     const char *macros[8];
     int count = 0;
     int start = 3;
     while (start < argc && argv[start][0] == '-') {
         const char *option = argv[start++];
         if (!strcmp(option, "--duckdb"))
-            policy.dialect = TEAL_DUCKDB_2;
+            policy.dialect = AUK_DUCKDB_2;
         else if (!strcmp(option, "--nulls-first"))
             policy.nulls_first = true;
         else if (!strcmp(option, "--scalar-first"))
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
     }
     if ((argc - start) % 3)
         return 2;
-    teal_run_options opts = {0};
+    auk_run_options opts = {0};
     if (!strcmp(argv[1], "full"))
         opts.no_prune = true;
     else if (!strcmp(argv[1], "spill")) {
@@ -132,35 +132,35 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[1], "prune"))
         return 2;
 
-    teal_catalog *catalog = NULL;
-    teal_program *program = NULL;
-    teal_output *out = NULL;
-    teal_error error = {0};
+    auk_catalog *catalog = NULL;
+    auk_program *program = NULL;
+    auk_output *out = NULL;
+    auk_error error = {0};
     const char *phase = "fixture";
-    teal_status rc = teal_catalog_create(&catalog);
-    for (int i = 0; rc == TEAL_OK && i < count; ++i)
-        rc = teal_catalog_macro(catalog, macros[i], &error);
-    for (int i = start; rc == TEAL_OK && i < argc; i += 3)
-        rc = teal_catalog_file(catalog, argv[i], argv[i + 2], argv[i + 1], &error);
-    if (rc == TEAL_OK) {
+    auk_status rc = auk_catalog_create(&catalog);
+    for (int i = 0; rc == AUK_OK && i < count; ++i)
+        rc = auk_catalog_macro(catalog, macros[i], &error);
+    for (int i = start; rc == AUK_OK && i < argc; i += 3)
+        rc = auk_catalog_file(catalog, argv[i], argv[i + 2], argv[i + 1], &error);
+    if (rc == AUK_OK) {
         phase = "compile";
-        rc = teal_compile_ex(catalog, argv[2], NULL, 0, &policy, &program, &error);
+        rc = auk_compile_ex(catalog, argv[2], NULL, 0, &policy, &program, &error);
     }
-    if (rc == TEAL_OK) {
+    if (rc == AUK_OK) {
         phase = "execute";
-        rc = teal_run(catalog, program, NULL, 0, &opts, &out, &error);
+        rc = auk_run(catalog, program, NULL, 0, &opts, &out, &error);
     }
-    if (rc == TEAL_OK) {
+    if (rc == AUK_OK) {
         phase = "fetch";
         rc = read_rows(out);
     }
-    if (rc != TEAL_OK)
+    if (rc != AUK_OK)
         fprintf(stderr, "%s\t%s\t%zu\t%s: %s\n", phase, category(rc), error.offset,
-                teal_catalog_error_class(rc), error.message ? error.message : teal_status_string(rc));
-    teal_output_destroy(out);
-    teal_program_destroy(program);
-    teal_catalog_destroy(catalog);
+                auk_catalog_error_class(rc), error.message ? error.message : auk_status_string(rc));
+    auk_output_destroy(out);
+    auk_program_destroy(program);
+    auk_catalog_destroy(catalog);
     if (fflush(stdout) || ferror(stdout))
         return 2;
-    return rc == TEAL_OK ? 0 : 1;
+    return rc == AUK_OK ? 0 : 1;
 }

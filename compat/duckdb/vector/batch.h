@@ -1,11 +1,11 @@
-#ifndef TEAL_BATCH_H
-#define TEAL_BATCH_H
+#ifndef AUK_BATCH_H
+#define AUK_BATCH_H
 #include "order.h"
 #include "fuse.h"
 #include <limits.h>
 
 enum { LANES = DC_LANES, SLOTS = R_NODES + R_KEYS + 1 };
-_Static_assert(TEAL_DEFAULT_BLOCK_ROWS <= UINT16_MAX, "lane offsets must fit");
+_Static_assert(AUK_DEFAULT_BLOCK_ROWS <= UINT16_MAX, "lane offsets must fit");
 
 typedef struct {
     const dc_block *block;
@@ -75,8 +75,8 @@ typedef struct {
 static inline const dc_dictionary *dictionary(const batch_query *q, unsigned column) {
     const column_store *t = q->left;
     if (q->path) {
-        t = q->path->tables[column / TEAL_FIELDS]->store;
-        column %= TEAL_FIELDS;
+        t = q->path->tables[column / AUK_FIELDS]->store;
+        column %= AUK_FIELDS;
     } else if (column >= (unsigned)t->width) {
         column -= t->width;
         t = q->right;

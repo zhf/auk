@@ -1,6 +1,6 @@
 # FTLC build guide
 
-Teal uses [FTLC](https://rysana.com/ftlc) to compile its C programs. Teal's own SQL frontend prepares range, grouped, top-K and join queries.
+Auk uses [FTLC](https://rysana.com/ftlc) to compile its C programs. Auk's own SQL frontend prepares range, grouped, top-K and join queries.
 
 ## Local installation
 
@@ -31,7 +31,7 @@ Projects with their own source lists should follow the [source map](../README.md
 ```sh
 make -n all runtime
 make all runtime
-./build/teal query --input examples/events.csv --sql "$(cat examples/range.sql)" --bind 3 --bind 7
+./build/auk query --input examples/events.csv --sql "$(cat examples/range.sql)" --bind 3 --bind 7
 ```
 
 ## Portability and diagnostics
@@ -44,7 +44,7 @@ make all runtime
 
 See the official [command reference](https://github.com/rysana-os/ftlc/blob/master/docs/command-line.md), [agent notes](https://github.com/rysana-os/ftlc/blob/master/docs/agents.md) and [target list](https://github.com/rysana-os/ftlc/blob/master/docs/targets.md).
 
-The [reader comparison](../bench/compare.py) compiles the Teal driver with FTLC and the optional DuckDB driver with a separate host C17 compiler. It needs only the pinned DuckDB wheel in the benchmark environment.
+The [reader comparison](../bench/compare.py) compiles the Auk driver with FTLC and the optional DuckDB driver with a separate host C17 compiler. It needs only the pinned DuckDB wheel in the benchmark environment.
 
 ## Optional M3 checks
 
@@ -62,7 +62,7 @@ The Makefile uses `build/duckdb-env/bin/python` when present. Override with `BEN
 
 ## DuckDB conformance
 
-The [catalog conformance runner](../tests/conformance/runner.py) uses the existing benchmark environment. To run it alone, install only DuckDB 2.0.1 using Python 3.12. The upstream files are included with their license and verified offline. Teal itself has no additional dependency.
+The [catalog conformance runner](../tests/conformance/runner.py) uses the existing benchmark environment. To run it alone, install only DuckDB 2.0.1 using Python 3.12. The upstream files are included with their license and verified offline. Auk itself has no additional dependency.
 
 ```sh
 python3.12 -m venv build/duckdb-env
@@ -83,13 +83,13 @@ The [CI workflow](../.github/workflows/preview.yml) runs the native and DuckDB c
 
 Use the DuckDB 2.0.1 Python environment above. `make tpch-setup` downloads the platform-specific extension with curl from DuckDB’s HTTPS extension repository. DuckDB checks its signature before the adapter tests use it. The local cache is `build/duckdb-extensions/`. This step does not install a global extension or change the production dependency list.
 
-`make tpch-check` generates eight tables, replays the 22 queries at SF 0.001 and checks shared-library and standalone FTLC execution, with an additional unpruned FTLC run. `make bench-tpch` defaults to SF 0.01 with three trials and three timed calls after one warmup per query. Set `TPCH_SCALE`, `TPCH_TRIALS`, `TPCH_CALLS` or `TPCH_MEMORY` to change the workload and memory setting. Set `TEAL_BASELINE_LIB` to a prior Teal shared library to include it in the rotation and verify its output on the same fixtures. Results go under `$(OUT)/tpch/sf-<scale>/`.
+`make tpch-check` generates eight tables, replays the 22 queries at SF 0.001 and checks shared-library and standalone FTLC execution, with an additional unpruned FTLC run. `make bench-tpch` defaults to SF 0.01 with three trials and three timed calls after one warmup per query. Set `TPCH_SCALE`, `TPCH_TRIALS`, `TPCH_CALLS` or `TPCH_MEMORY` to change the workload and memory setting. Set `AUK_BASELINE_LIB` to a prior Auk shared library to include it in the rotation and verify its output on the same fixtures. Results go under `$(OUT)/tpch/sf-<scale>/`.
 
-To repeat one query after loading the same eight tables, include `--query N` in `TPCH_FLAGS` for N from 1 to 22. For example, `make TPCH_SCALE=1 TPCH_MEMORY=8192MiB TPCH_TRIALS=6 TPCH_CALLS=12 TPCH_FLAGS="--query 11 --teal-build shared --matched-workers 8" bench-tpch` runs Q11. This still checks the full SQL inventory and checks ordered values on every call to Q11. The focused reports go in `tpch/sf-1/q11/` under the output directory. A run without this flag continues to require all 22 queries.
+To repeat one query after loading the same eight tables, include `--query N` in `TPCH_FLAGS` for N from 1 to 22. For example, `make TPCH_SCALE=1 TPCH_MEMORY=8192MiB TPCH_TRIALS=6 TPCH_CALLS=12 TPCH_FLAGS="--query 11 --auk-build shared --matched-workers 8" bench-tpch` runs Q11. This still checks the full SQL inventory and checks ordered values on every call to Q11. The focused reports go in `tpch/sf-1/q11/` under the output directory. A run without this flag continues to require all 22 queries.
 
 Each TPC-H output directory includes `memory.csv` with trial medians for opening time, peak resident set size through loading and peak through the completed queries. The shared macOS client also records live RSS after opening, after loading and after releasing the last query. These fields are blank on other clients. `results.json` contains the individual byte counts. The memory limit setting and total process RSS account for different allocations.
 
-To compare two Teal builds, set `TEAL_BASELINE_LIB` to the absolute path of the other shared library. Use a separate output directory to preserve earlier results.
+To compare two Auk builds, set `AUK_BASELINE_LIB` to the absolute path of the other shared library. Use a separate output directory to preserve earlier results.
 
 ```sh
 make OUT=build/m35 TPCH_SCALE=1 TPCH_MEMORY=8192MiB TPCH_TRIALS=8 TPCH_CALLS=3 TPCH_FLAGS="--matched-workers 8" bench-tpch
@@ -100,25 +100,25 @@ Use `--query 1 --matched-workers 8` to time grouped fixed-point reductions.
 
 Use `make bench-tpch-joins` for three focused runs. This target invokes the normal runner once each for Q5, Q9 and Q10. It accepts the same scale, memory, build, trial and call settings as `bench-tpch`. Omit `--query` from `TPCH_FLAGS` when using it. The three reports live alongside the full results in separate numbered directories.
 
-`TPCH_FLAGS=--duckdb-default` adds a DuckDB worker with its default thread count. Use `TPCH_FLAGS="--duckdb-default --teal-build shared"` for shared libraries only or `TPCH_FLAGS="--teal-build ftlc"` to compare standalone FTLC with DuckDB. Add `--teal-workers 8` to `TPCH_FLAGS` to compare each current Teal build at one and up to eight workers. For that option the prior library selected by `TEAL_BASELINE_LIB` stays at one worker. For an equal-cap comparison use `TPCH_FLAGS="--teal-build shared --matched-workers 8"` without the default-thread or unpruned controls. This also applies the cap to an optional baseline, which must support `teal_workers`. The thread cap also applies to eligible Teal CSV imports. The per-scale `phases.csv` separates the median load and preparation times, sum of median query times, peak process RSS and the corresponding sum for first executions. Use different output directories to preserve runs at the same scale.
+`TPCH_FLAGS=--duckdb-default` adds a DuckDB worker with its default thread count. Use `TPCH_FLAGS="--duckdb-default --auk-build shared"` for shared libraries only or `TPCH_FLAGS="--auk-build ftlc"` to compare standalone FTLC with DuckDB. Add `--auk-workers 8` to `TPCH_FLAGS` to compare each current Auk build at one and up to eight workers. For that option the prior library selected by `AUK_BASELINE_LIB` stays at one worker. For an equal-cap comparison use `TPCH_FLAGS="--auk-build shared --matched-workers 8"` without the default-thread or unpruned controls. This also applies the cap to an optional baseline, which must support `auk_workers`. The thread cap also applies to eligible Auk CSV imports. The per-scale `phases.csv` separates the median load and preparation times, sum of median query times, peak process RSS and the corresponding sum for first executions. Use different output directories to preserve runs at the same scale.
 
-`make compare-appender` runs the same row and chunk insert workload against shared Teal, standalone FTLC and both DuckDB thread settings. Each batch loads 65,536 rows. `APPENDER_CALLS` sets the batch count per trial after one warmup. `API_TRIALS` controls the number of trials for this target and `make compare-suite`.
+`make compare-appender` runs the same row and chunk insert workload against shared Auk, standalone FTLC and both DuckDB thread settings. Each batch loads 65,536 rows. `APPENDER_CALLS` sets the batch count per trial after one warmup. `API_TRIALS` controls the number of trials for this target and `make compare-suite`.
 
 ## DuckDB C adapter
 
 `make duckdb-api-test` is part of `make check` and `make ubsan`. It needs only FTLC and the standard Python test harness. Use `make duckdb-example` or `make bench-duckdb-api` for the FTLC C client and benchmark. The `DC_SRC` list adds the three `COMPILER` sources and the adapter sources in `compat/duckdb` to `RUNTIME`. Keep `-Iinclude -Isrc -Icompat/duckdb` on that one FTLC invocation. Use `make -Bn build/duckdb-example` to see the complete command.
 
-`make duckdb-libs` uses `HOST_CC` and `AR` for objects compatible with conventional system linkers. FTLC 0.5.5 uses its own intermediate object format. The host compiler uses C17, `-O2 -fPIC -fvisibility=hidden -pthread` and warnings as errors. The shared library exports the supported C entry points and the Teal registration helper. On macOS the shared link uses `-Wl,-dead_strip` to discard unreachable private functions. The static archive retains the complete object files. The [linking guide](../compat/duckdb/README.md) covers both variants. `make headers` checks the C++ declarations.
+`make duckdb-libs` uses `HOST_CC` and `AR` for objects compatible with conventional system linkers. FTLC 0.5.5 uses its own intermediate object format. The host compiler uses C17, `-O2 -fPIC -fvisibility=hidden -pthread` and warnings as errors. The shared library exports the supported C entry points and the Auk registration helper. On macOS the shared link uses `-Wl,-dead_strip` to discard unreachable private functions. The static archive retains the complete object files. The [linking guide](../compat/duckdb/README.md) covers both variants. `make headers` checks the C++ declarations.
 
 `make duckdb-compat` also uses `HOST_CXX` for an offline C++17 harness containing 12 upstream cases. Use `make duckdb-reference` in the DuckDB environment above to run [the shared clients](../tests/duckdb_api/compare.py) against both providers. `make package-duckdb` produces a separate archive and SHA-256 sidecar in `build/release`. It compiles and runs the example twice from extracted files, once with each library. The regular full source archive includes the adapter sources and tests. The runtime-only archive omits them.
 
 Use `make compare-duckdb-api` in the same reference environment to measure the C client with the shared libraries and an FTLC executable. Set `API_CALLS=10000` for longer batches.
 
-Use `make bench-batch-api` for the standalone FTLC grouping and join benchmark, or `make compare-batch-api` for [the shared C client comparison](../bench/batch_api.c). `BATCH_CALLS` sets timed executions per query per trial, with 20 as the default. Set `TEAL_BASELINE_LIB` to include another Teal shared library from a separate build. The runner checks every answer and rotates provider and query order across three trials.
+Use `make bench-batch-api` for the standalone FTLC grouping and join benchmark, or `make compare-batch-api` for [the shared C client comparison](../bench/batch_api.c). `BATCH_CALLS` sets timed executions per query per trial, with 20 as the default. Set `AUK_BASELINE_LIB` to include another Auk shared library from a separate build. The runner checks every answer and rotates provider and query order across three trials.
 
 Use `make bench-numeric-api` to verify DOUBLE, DECIMAL and projection workloads in a standalone FTLC client. `make compare-numeric-api` runs [the comparison](../bench/numeric_api.c) with the optional DuckDB environment and writes `build/numeric-trials.csv`. Set `NUMERIC_CALLS` to change the timed requests per trial. The driver reports execution and fetch/release intervals for both full-result workloads.
 
-Use `make bench-text-api` for the standalone FTLC text driver or `make compare-text-api` for the [paired comparison](../bench/text_api.c). The latter writes `build/text-trials.csv` and prints the median and range of the batch means. `TEXT_CALLS` controls the number of measured queries per trial. Set `TEAL_BASELINE_LIB` to include a separate earlier build.
+Use `make bench-text-api` for the standalone FTLC text driver or `make compare-text-api` for the [paired comparison](../bench/text_api.c). The latter writes `build/text-trials.csv` and prints the median and range of the batch means. `TEXT_CALLS` controls the number of measured queries per trial. Set `AUK_BASELINE_LIB` to include a separate earlier build.
 
 Use `make bench-order-api` for the FTLC ordering driver and `make compare-order-api` for the [paired sort comparison](../bench/order_api.c). Set `ORDER_CALLS` to change the default ten measured requests per trial. The runner saves the batch measurements in `build/order-trials.csv`. `make bench-text-memory` covers the distinct-label storage checks.
 
@@ -136,7 +136,7 @@ src/io/disk_join.c src/io/file.c src/io/parquet.c src/io/pages.c src/catalog/cat
 src/exec/sort.c src/exec/group.c src/exec/aggregate.c src/exec/reduce.c src/exec/window.c src/exec/run.c src/exec/query.c src/exec/parallel.c src/catalog/arrow.c
 ```
 
-Add `src/catalog/compile.c`, `src/catalog/expressions.c` and `src/catalog/joins.c` to prepare SQL with `teal_compile`. The standalone `make runtime` target adds `src/cli/catalog_cli.c` with `-DTEAL_RUNTIME` and omits both SQL frontends. The production binaries have no database, Arrow SDK or Python dependency. On a separate host compiler build add `-pthread -lm`. Use `make headers` with a C++17 compiler to check all public declarations. Run `make interchange` with the optional DuckDB and PyArrow environment for the independent C ABI checks.
+Add `src/catalog/compile.c`, `src/catalog/expressions.c` and `src/catalog/joins.c` to prepare SQL with `auk_compile`. The standalone `make runtime` target adds `src/cli/catalog_cli.c` with `-DAUK_RUNTIME` and omits both SQL frontends. The production binaries have no database, Arrow SDK or Python dependency. On a separate host compiler build add `-pthread -lm`. Use `make headers` with a C++17 compiler to check all public declarations. Run `make interchange` with the optional DuckDB and PyArrow environment for the independent C ABI checks.
 
 `make package` compiles both executables with `-Os` under `build/release/`, packs example data and compiles revenue and ranked sales plans. The packaging script extracts each archive into a clean directory and verifies the printed rows in normal and low-memory execution. It writes SHA-256 sidecars. The targets do not upload artifacts or install files. The [CI workflow](../.github/workflows/preview.yml) also exercises the frozen format fixtures, host compiler, UBSan and preview benchmark on macOS and Ubuntu.
 
@@ -159,7 +159,7 @@ Use `make bench-stream`, `make bench-files` and `make compare` with the optional
 
 ## Typed execution and temporary files
 
-Teal uses 64-bit IEEE doubles and pointers that fit in a 64-bit slot. Its SQL build includes `src/range/expr.c`, `src/range/spill.c` and `src/io/disk_join.c` with `src/io/file.c` even when disk spilling is disabled. Host builds use POSIX positioned I/O and a 64-bit file offset. Scratch files are opened only on demand. A disk lookup can be used with both the cursor and materialized APIs. Make sure the process has a writable local temporary directory before enabling spill. The [spill benchmark](../bench/spill.py) and [disk join benchmark](../bench/disk_join.py) use the host-built RSS monitor and Python standard library.
+Auk uses 64-bit IEEE doubles and pointers that fit in a 64-bit slot. Its SQL build includes `src/range/expr.c`, `src/range/spill.c` and `src/io/disk_join.c` with `src/io/file.c` even when disk spilling is disabled. Host builds use POSIX positioned I/O and a 64-bit file offset. Scratch files are opened only on demand. A disk lookup can be used with both the cursor and materialized APIs. Make sure the process has a writable local temporary directory before enabling spill. The [spill benchmark](../bench/spill.py) and [disk join benchmark](../bench/disk_join.py) use the host-built RSS monitor and Python standard library.
 
 ## Python and Node.js packages
 
@@ -173,13 +173,13 @@ make python-package node-package
 make bindings-test
 ```
 
-The [source packager](../tools/bindings.py) copies the engine sources named by the Makefile and the adapter notice into isolated package trees. Both native modules compile the same C bridge and engine with hidden symbols. The Python target builds a source distribution and a wheel for that CPython and platform. The npm tarball compiles locally at install time. Set `TEAL_NODE_INCLUDE` to the directory containing `node_api.h` if automatic detection fails. Set `BIND_PYTHON` to change the build interpreter.
+The [source packager](../tools/bindings.py) copies the engine sources named by the Makefile and the adapter notice into isolated package trees. Both native modules compile the same C bridge and engine with hidden symbols. The Python target builds a source distribution and a wheel for that CPython and platform. The npm tarball compiles locally at install time. Set `AUK_NODE_INCLUDE` to the directory containing `node_api.h` if automatic detection fails. Set `BIND_PYTHON` to change the build interpreter.
 
 Find the artifacts in `build/packages`. Select the matching wheel for your Python version and operating system. For example, on an Apple Silicon Mac with Python 3.12, install the local preview with
 
 ```sh
-build/bind-env/bin/python -m pip install --no-index build/packages/tealdb-0.1.0.dev25-cp312-cp312-macosx_11_0_arm64.whl
-npm install --offline ./build/packages/tealdb-0.1.0-preview.25.tgz
+build/bind-env/bin/python -m pip install --no-index build/packages/aukdb-0.1.0.dev25-cp312-cp312-macosx_11_0_arm64.whl
+npm install --offline ./build/packages/aukdb-0.1.0-preview.25.tgz
 ```
 
 Run `npm install` from a consumer project, adjusting the tarball path. Only local packages are built. The project does not publish to either registry. See [Python](../bindings/python/README.md), [Node.js](../bindings/node/README.md) and the [transaction contract](COMPATIBILITY.md#transaction-contract).
@@ -188,12 +188,12 @@ The standard install tests create fresh projects with access only to the local p
 
 ```sh
 npm install --prefix build/node-ref --ignore-scripts --no-audit --no-fund @duckdb/node-api@2.0.1-r.2
-TEAL_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python" \
-TEAL_NODE_REFERENCE="$PWD/build/node-ref/node_modules" make bindings-test
+AUK_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python" \
+AUK_NODE_REFERENCE="$PWD/build/node-ref/node_modules" make bindings-test
 make transaction-test durability-test
 make transaction-sanitize
 make bench-transactions
-TEAL_WIDE_DECIMALS=1 make tpch-check
+AUK_WIDE_DECIMALS=1 make tpch-check
 ```
 
-The validation job uses the [pinned SQL and C reference](#duckdb-conformance). For the binding conversion benchmark, install both packages into a local consumer project and invoke the installed Python interpreter on [bench/bindings.py](../bench/bindings.py) from the directory where Node can resolve `tealdb`.
+The validation job uses the [pinned SQL and C reference](#duckdb-conformance). For the binding conversion benchmark, install both packages into a local consumer project and invoke the installed Python interpreter on [bench/bindings.py](../bench/bindings.py) from the directory where Node can resolve `aukdb`.

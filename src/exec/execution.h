@@ -1,20 +1,20 @@
-#ifndef TEAL_EXECUTION_H
-#define TEAL_EXECUTION_H
+#ifndef AUK_EXECUTION_H
+#define AUK_EXECUTION_H
 #include "catalog.h"
 #include "disk_join.h"
 
 /* Per-call state is owned by query.c. A worker receives its own copy and
  * borrows only the read-only inputs and completed subqueries. */
 typedef struct {
-    const teal_catalog *catalog;
-    const teal_program *p;
+    const auk_catalog *catalog;
+    const auk_program *p;
     const cell *args;
     workspace *work;
     const row_store *shared[R_STAGES];
     const correlation *sets[R_STAGES];
     row_store results[R_STAGES];
     bool ready[R_STAGES];
-    teal_error *error;
+    auk_error *error;
     bool prune, allow_indexes, streamed, partition;
     correlation seeks[R_STAGES];
     struct context *exists[R_STAGES];
@@ -45,8 +45,8 @@ typedef struct context {
     struct context *parent;
     cell held[R_NODES + 1];
     uint16_t terms[R_NODES], nterms;
-    bool needed[2 * TEAL_FIELDS];
-    uint8_t copies, from[TEAL_FIELDS], to[TEAL_FIELDS];
+    bool needed[2 * AUK_FIELDS];
+    uint8_t copies, from[AUK_FIELDS], to[AUK_FIELDS];
     bool folded[R_NODES + 1];
     uint16_t list_head[R_NODES + 1], next_test[R_NODES + 1];
     uint16_t live[R_NODES], nlive;
@@ -73,10 +73,10 @@ typedef struct context {
     group_map map;
     group_view completed;
     int left, width;
-    const teal_schema *branch;
+    const auk_schema *branch;
     dtype key;
     size_t *heads, *next, mask, hash_bytes;
-    teal_disk_lookup *disk;
+    auk_disk_lookup *disk;
     spool *payload;
     int64_t keys[128], offsets[128];
     size_t buffered;
@@ -86,15 +86,15 @@ typedef struct context {
     char scratch[R_NODES + 1][R_SCRATCH];
 } context;
 
-static inline bool range_integer(dtype type) { return type.id == TEAL_BIGINT || type.id == TEAL_INTEGER; }
+static inline bool range_integer(dtype type) { return type.id == AUK_BIGINT || type.id == AUK_INTEGER; }
 
-teal_status r_run_once(execution *x, unsigned i, context *parent, row_store *out);
-teal_status r_materialize(execution *x, unsigned i, const context *groups);
+auk_status r_run_once(execution *x, unsigned i, context *parent, row_store *out);
+auk_status r_materialize(execution *x, unsigned i, const context *groups);
 void r_release_held(context *c);
 void r_index_rows(correlation *idx, const row_store *s, int col, bool membership, size_t probes);
 void r_reset_totals(context *c);
 bool r_indexed_chain(const execution *x, int ref, int col);
-teal_status r_probe(void *state, const cell *v);
+auk_status r_probe(void *state, const cell *v);
 bool r_simple_scalar(const execution *x, unsigned index);
 bool r_parallel_scan(context *first, const scan_filter *f);
 bool r_release_execution(execution *x);

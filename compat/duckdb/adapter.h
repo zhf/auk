@@ -1,7 +1,7 @@
-#ifndef TEAL_DUCKDB_ADAPTER_H
-#define TEAL_DUCKDB_ADAPTER_H
+#ifndef AUK_DUCKDB_ADAPTER_H
+#define AUK_DUCKDB_ADAPTER_H
 #define _POSIX_C_SOURCE 200809L
-#include "teal_duckdb.h"
+#include "auk_duckdb.h"
 #include "catalog.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -11,7 +11,7 @@
 enum { DC_MESSAGE = 384, DC_CHUNK = 2048 };
 typedef struct {
     size_t max_bytes;
-    teal_compile_options sql;
+    auk_compile_options sql;
     unsigned workers;
     bool read_only;
 } dc_options;
@@ -38,7 +38,7 @@ typedef struct {
 void dc_parallel(unsigned, void *(*)(void *), void *, size_t);
 uint32_t dc_find_word(const dc_dictionary *, cell);
 uint32_t dc_translate_word(const dc_dictionary *, const dc_dictionary *, uint32_t);
-teal_status dc_intern(dc_dictionary *, const dc_dictionary *, workspace *, cell, uint32_t *);
+auk_status dc_intern(dc_dictionary *, const dc_dictionary *, workspace *, cell, uint32_t *);
 void dc_end_words(dc_dictionary *, const dc_dictionary *, workspace *, bool);
 static inline cell dc_text(const dc_dictionary *d, uint32_t code) {
     size_t i = code - 1;
@@ -70,7 +70,7 @@ typedef struct {
 /* A block owns its descriptors, initial vectors and validity bits.
  * An expanded vector has a separate allocation, charged to the block. */
 typedef struct {
-    teal_block index;
+    auk_block index;
     void *data;
     uint8_t *valid;
     dc_pool *pool;
@@ -101,7 +101,7 @@ typedef struct dc_index {
     index_block dir[];
 } dc_index;
 
-static inline bool integral(dtype t) { return t.id == TEAL_INTEGER || t.id == TEAL_BIGINT; }
+static inline bool integral(dtype t) { return t.id == AUK_INTEGER || t.id == AUK_BIGINT; }
 
 static inline bool dc_compare_i64(unsigned op, int64_t x, int64_t y) {
     return op == OP_EQ   ? x == y
@@ -148,16 +148,16 @@ typedef struct column_store {
     size_t shares;
     struct dc_block *first, *last;
     dc_dictionary dict;
-    struct dc_index *access[TEAL_FIELDS];
-    teal_catalog *catalog;
+    struct dc_index *access[AUK_FIELDS];
+    auk_catalog *catalog;
     int width;
-    dtype types[TEAL_FIELDS];
+    dtype types[AUK_FIELDS];
     uint32_t plain, wide;
     bool coded, indexed;
 } column_store;
 
 static inline bool dc_coded(const column_store *t, unsigned j) {
-    return t->coded && t->types[j].id == TEAL_TEXT && !(t->plain & (UINT32_C(1) << j));
+    return t->coded && t->types[j].id == AUK_TEXT && !(t->plain & (UINT32_C(1) << j));
 }
 /* Physical width is local to a block. Code zero is reserved for NULL.
  * The caller checks validity before using a code to retrieve text. */
@@ -171,7 +171,7 @@ static inline int64_t dc_number(const dc_column *col, size_t i) {
 }
 
 static inline size_t dc_lower(const dc_column *col, size_t lo, size_t hi, int64_t value) {
-    if (!col->narrow) return teal_lower_bound(col->data, lo, hi, value);
+    if (!col->narrow) return auk_lower_bound(col->data, lo, hi, value);
     const int32_t *keys = col->data;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -183,7 +183,7 @@ static inline size_t dc_lower(const dc_column *col, size_t lo, size_t hi, int64_
 
 static inline size_t dc_next(const dc_column *col, size_t i, size_t end, uint64_t low, uint64_t width) {
     const uint8_t *valid = col->index.has_null ? col->valid : NULL;
-    if (!col->narrow) return next_match((teal_column){col->data, valid}, i, end, low, width);
+    if (!col->narrow) return next_match((auk_column){col->data, valid}, i, end, low, width);
     const int32_t *keys = col->data;
     if (valid) {
         while (i < end && (!present(col, i) || (uint64_t)keys[i] - low >= width)) ++i;
@@ -216,38 +216,38 @@ typedef struct {
     bool invert, coded, simple;
 } dc_test;
 typedef struct {
-    const teal_program *p;
+    const auk_program *p;
     dc_test tests[R_NODES + 1];
     unsigned count;
     int root;
     bool exact, safe, local;
 } dc_guard;
-bool dc_constant(const teal_program *, const cell *, const ins *, cell *);
+bool dc_constant(const auk_program *, const cell *, const ins *, cell *);
 void dc_prepare_guard(dc_guard *, const input_filter *, int, const column_store *);
 size_t dc_filter_rows(const dc_guard *, int, const column_store *, const dc_column *, uint16_t *, size_t);
 bool dc_like_block(const dc_guard *, const column_store *, const dc_block *, uint8_t *);
 bool dc_accept(const dc_guard *, int, const column_store *, const dc_column *, size_t);
 size_t dc_sorted_blocks(const column_store *, int);
-teal_status dc_assign(cell, dtype, dtype, cell *, char *);
+auk_status dc_assign(cell, dtype, dtype, cell *, char *);
 typedef struct {
     const void *data;
     const uint64_t *valid;
 } dc_chunk_input;
 bool dc_chunk_columns(duckdb_data_chunk, const column_store *, dc_chunk_input *);
-teal_status dc_stage_vectors(column_store *, const dc_dictionary *, const dc_chunk_input *, size_t);
-teal_status dc_read_chunk(duckdb_data_chunk, idx_t, idx_t, dtype, cell *, char *);
-teal_status dc_append(column_store *, const dc_dictionary *, const cell *);
+auk_status dc_stage_vectors(column_store *, const dc_dictionary *, const dc_chunk_input *, size_t);
+auk_status dc_read_chunk(duckdb_data_chunk, idx_t, idx_t, dtype, cell *, char *);
+auk_status dc_append(column_store *, const dc_dictionary *, const cell *);
 void dc_seal_block(column_store *);
-teal_status dc_promote(column_store *, dc_block *, int, size_t);
-teal_status dc_bulk_row(column_store *, const cell *, const dc_dictionary *);
-teal_status dc_import(column_store *, const source *, const teal_program *, teal_error *);
+auk_status dc_promote(column_store *, dc_block *, int, size_t);
+auk_status dc_bulk_row(column_store *, const cell *, const dc_dictionary *);
+auk_status dc_import(column_store *, const source *, const auk_program *, auk_error *);
 bool dc_recode_blocks(column_store *, column_store *, const dc_dictionary *);
 bool dc_link_staged(column_store *, column_store *);
 void dc_truncate(column_store *, size_t);
 void dc_index_columns(column_store *);
 void dc_free_columns(column_store *);
 unsigned dc_aggregate_mask(const scan_filter *, int *);
-teal_status dc_run_sums(const batch_query *, unsigned, bool *);
+auk_status dc_run_sums(const batch_query *, unsigned, bool *);
 typedef struct dc_chain dc_chain;
 unsigned dc_cost_order(const uint16_t *, unsigned, const unsigned *, unsigned, uint8_t *);
 size_t dc_estimated_rows(const dc_chain *);
@@ -256,8 +256,8 @@ void dc_drop_chain(dc_chain *);
 bool dc_chain_dependent(const batch_query *);
 bool dc_chain_restore(const dc_chain *, int64_t, cell *);
 size_t dc_select_chain(const dc_chain *, const dc_block *, size_t *, uint16_t *, uint32_t *);
-teal_status dc_batch(const batch_query *, bool *);
-teal_status dc_scan(const column_store *, visitor, void *, const scan_filter *);
+auk_status dc_batch(const batch_query *, bool *);
+auk_status dc_scan(const column_store *, visitor, void *, const scan_filter *);
 
 typedef struct dc_connection dc_connection;
 typedef struct dc_snapshot dc_snapshot;
@@ -276,7 +276,7 @@ typedef struct {
     struct _duckdb_database handle;
     atomic_size_t refs;
     pthread_rwlock_t lock;
-    teal_catalog *catalog;
+    auk_catalog *catalog;
     workspace memory;
     dc_options options;
     uint64_t generation, revision;
@@ -294,30 +294,30 @@ struct dc_connection {
     bool disconnected;
 };
 
-teal_status dc_disk_open(dc_database *, const char *, teal_error *);
+auk_status dc_disk_open(dc_database *, const char *, auk_error *);
 void dc_disk_close(dc_database *);
-teal_status dc_disk_write(dc_database *, const teal_catalog *);
-column_store *dc_new_store(dc_database *, const teal_schema *);
-teal_status dc_register_store(teal_catalog *, const char *, const teal_schema *, column_store *);
-teal_status dc_copy_rows(column_store *dest, const column_store *src);
+auk_status dc_disk_write(dc_database *, const auk_catalog *);
+column_store *dc_new_store(dc_database *, const auk_schema *);
+auk_status dc_register_store(auk_catalog *, const char *, const auk_schema *, column_store *);
+auk_status dc_copy_rows(column_store *dest, const column_store *src);
 void dc_move_blocks(column_store *dest, column_store *src);
 void dc_discard_rows(column_store *);
-teal_status dc_auto_begin(dc_connection *, bool *);
+auk_status dc_auto_begin(dc_connection *, bool *);
 duckdb_error_type dc_auto_end(dc_connection *, bool, bool);
 void dc_session_retain(dc_connection *);
 void dc_session_release(dc_connection *);
-teal_catalog *dc_view(dc_connection *);
-teal_status dc_pin(dc_connection *);
+auk_catalog *dc_view(dc_connection *);
+auk_status dc_pin(dc_connection *);
 void dc_rollback(dc_connection *);
 bool dc_conflict(dc_connection *, const char *, bool);
-teal_status dc_writable(source *);
+auk_status dc_writable(source *);
 column_store *dc_empty_like(const column_store *);
 
 typedef struct {
     cell value;
     char *owned;
     dtype type, hint;
-    char name[TEAL_NAME];
+    char name[AUK_NAME];
     bool bound, typed, conflicting;
 } dc_param;
 typedef struct {
@@ -325,23 +325,23 @@ typedef struct {
     dc_database *db;
     dc_connection *session;
     dc_command command;
-    teal_program *program;
+    auk_program *program;
     char *sql;
     const char *body;
     char *projection, *return_sql;
-    teal_program *returning;
+    auk_program *returning;
     unsigned return_slots;
-    uint8_t expression[TEAL_FIELDS];
+    uint8_t expression[AUK_FIELDS];
     uint64_t generation;
     duckdb_statement_type kind;
     duckdb_error_type error;
     char message[DC_MESSAGE];
-    char target[TEAL_NAME];
-    teal_schema schema;
+    char target[AUK_NAME];
+    auk_schema schema;
     dc_param param[R_PARAMS];
     /* Spelling of a direct cast alias in the owned, normalized SQL. */
     const char *cast_name[R_PARAMS];
-    uint8_t count, slots, map[R_PARAMS], columns[TEAL_FIELDS];
+    uint8_t count, slots, map[R_PARAMS], columns[AUK_FIELDS];
     uint32_t width;
     bool conditional, direct, unknown_columns;
 } dc_statement;
@@ -378,7 +378,7 @@ typedef struct column_sink {
     size_t budget;
 } column_sink;
 
-bool dc_arithmetic(const teal_program *, const ins *, const dc_vector *, const dc_vector *, dc_vector *, size_t);
+bool dc_arithmetic(const auk_program *, const ins *, const dc_vector *, const dc_vector *, dc_vector *, size_t);
 bool dc_start_columns(column_sink *, size_t);
 bool dc_write_columns(column_sink *, const dc_vector *const *, size_t, size_t);
 
@@ -390,25 +390,25 @@ static inline __int128 dc_unpack(duckdb_hugeint value) {
 static inline duckdb_hugeint dc_pack(__int128 value) {
     return (duckdb_hugeint){.lower = (uint64_t)value, .upper = (int64_t)(value >> 64)};
 }
-static inline const teal_schema *dc_output_schema(const teal_program *p) {
+static inline const auk_schema *dc_output_schema(const auk_program *p) {
     return &p->steps[p->stages - 1].schema;
 }
 
 char *dc_copy(const char *s, size_t length);
 void dc_retain(dc_database *);
 void dc_release(dc_database *);
-duckdb_error_type dc_error_type(teal_status);
+duckdb_error_type dc_error_type(auk_status);
 duckdb_state dc_fail(duckdb_result *, duckdb_error_type, const char *);
-duckdb_state dc_status(duckdb_result *, teal_status, const teal_error *);
+duckdb_state dc_status(duckdb_result *, auk_status, const auk_error *);
 duckdb_type dc_type(dtype);
 const char *dc_column_label(duckdb_result *, idx_t, char *);
 duckdb_logical_type dc_logical(dtype);
-teal_status dc_bind_sql(dc_statement *, const char *, teal_error *);
-teal_status dc_compile(dc_statement *, bool, teal_error *);
-teal_status dc_result(duckdb_result *, const dc_statement *, teal_output *, idx_t);
+auk_status dc_bind_sql(dc_statement *, const char *, auk_error *);
+auk_status dc_compile(dc_statement *, bool, auk_error *);
+auk_status dc_result(duckdb_result *, const dc_statement *, auk_output *, idx_t);
 duckdb_state dc_execute(dc_statement *, duckdb_result *);
-teal_status dc_modify_rows(dc_statement *, duckdb_result *, teal_error *);
-teal_status dc_return_start(duckdb_result *, const dc_statement *);
-teal_status dc_return_row(duckdb_result *, const cell *);
+auk_status dc_modify_rows(dc_statement *, duckdb_result *, auk_error *);
+auk_status dc_return_start(duckdb_result *, const dc_statement *);
+auk_status dc_return_row(duckdb_result *, const cell *);
 duckdb_state dc_control(dc_statement *, duckdb_result *);
 #endif

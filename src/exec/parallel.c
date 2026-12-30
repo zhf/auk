@@ -10,7 +10,7 @@ typedef struct {
     context *steps;
     const source *src;
     scan_filter filter;
-    teal_status status;
+    auk_status status;
 } scan_job;
 
 static void *scan_partition(void *arg) {
@@ -89,7 +89,7 @@ static bool ordered_parts(context *c, scan_job *jobs, unsigned n, unsigned depth
     return true;
 }
 
-static teal_status merge_partition(context *c, const context *part, bool defer_sets) {
+static auk_status merge_partition(context *c, const context *part, bool defer_sets) {
     const ins *code = c->x->p->code;
     if (!c->grouped) {
         if (c->out->top) {
@@ -105,12 +105,12 @@ static teal_status merge_partition(context *c, const context *part, bool defer_s
         } else {
             for (size_t i = 0; i < part->out->n; i++) TRY(r_store_copy(c->out, part->out->list[i]));
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (!c->hashed) {
         for (int j = c->s->lo; j < c->s->hi; j++)
             if (r_agg_op(code[j].op)) TRY(r_merge_total(c->totals + j, part->totals + j, code + j));
-        return TEAL_OK;
+        return AUK_OK;
     }
     const row_store *rows = &part->groups;
     for (size_t i = 0; i < rows->n; i++) {
@@ -123,11 +123,11 @@ static teal_status merge_partition(context *c, const context *part, bool defer_s
             if (!agg->val) TRY(r_merge_total(dst + j, src + j, agg));
         }
     }
-    return defer_sets ? TEAL_OK : r_merge_distinct(&c->map, c->x->work, &part->map);
+    return defer_sets ? AUK_OK : r_merge_distinct(&c->map, c->x->work, &part->map);
 }
 
 bool r_simple_scalar(const execution *x, unsigned index) {
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     const stage *s = p->steps + index;
     if (!s->left || s->left >= R_SOURCE || s->right || s->ngroup || s->having || s->distinct || s->limit ||
         s->norder || s->hidden || p->options[index].offset || !r_aggregate(p, s) ||
@@ -145,7 +145,7 @@ bool r_simple_scalar(const execution *x, unsigned index) {
 /* A correlated aggregate over a chain can run inside a partition if
  * all dependencies use point probes and it cannot spawn a second scan. */
 static unsigned point_depth(const execution *x, unsigned index) {
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     const stage *s = p->steps + index;
     if (s->left < R_SOURCE || s->right >= R_SOURCE || s->ngroup || s->having || s->distinct || s->limit ||
         s->norder || s->hidden || p->options[index].offset || !r_aggregate(p, s))
@@ -181,7 +181,7 @@ bool r_parallel_scan(context *first, const scan_filter *f) {
     unsigned n = x->catalog->workers;
     if (n < 2 || x->partition || !x->allow_indexes || !first->s->left || first->s->left >= R_SOURCE || f->seek)
         return false;
-    const teal_program *p = x->p;
+    const auk_program *p = x->p;
     const source *src = r_find(x->catalog, p->refs[first->s->left - 1].name);
     if (!src->parallel || src->kind != R_STORED || src->rows < 65536) return false;
     if (n > src->rows / 32768) n = (unsigned)(src->rows / 32768);
@@ -247,9 +247,9 @@ bool r_parallel_scan(context *first, const scan_filter *f) {
      * views to workers. A failed speculative input must remain lazy. */
     for (unsigned i = 0; i < p->stages; i++) {
         if (!share[i]) continue;
-        teal_error *saved = x->error;
+        auk_error *saved = x->error;
         x->error = NULL;
-        teal_status rc = r_materialize(x, i, NULL);
+        auk_status rc = r_materialize(x, i, NULL);
         x->error = saved;
         if (rc) {
             r_clean(x->results + i);

@@ -2,36 +2,36 @@
 #include "exec/execution.h"
 #include <pthread.h>
 
-struct teal_budget {
+struct auk_budget {
     pthread_mutex_t lock;
     size_t available;
 };
-struct teal_output {
+struct auk_output {
     workspace work;
-    teal_schema schema;
+    auk_schema schema;
     row_store result;
     row_iter it;
-    teal_budget *budget;
+    auk_budget *budget;
 };
-teal_status teal_budget_create(size_t bytes, teal_budget **out) {
-    if (!out) return TEAL_INVALID;
+auk_status auk_budget_create(size_t bytes, auk_budget **out) {
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    if (!bytes) return TEAL_INVALID;
-    teal_budget *b = malloc(sizeof(*b));
-    if (!b) return TEAL_NO_MEMORY;
+    if (!bytes) return AUK_INVALID;
+    auk_budget *b = malloc(sizeof(*b));
+    if (!b) return AUK_NO_MEMORY;
     if (pthread_mutex_init(&b->lock, NULL)) {
         free(b);
-        return TEAL_NO_MEMORY;
+        return AUK_NO_MEMORY;
     }
     b->available = bytes;
     *out = b;
-    return TEAL_OK;
+    return AUK_OK;
 }
-void teal_budget_destroy(teal_budget *b) {
+void auk_budget_destroy(auk_budget *b) {
     if (b) pthread_mutex_destroy(&b->lock);
     free(b);
 }
-static bool reserve(teal_budget *b, size_t n) {
+static bool reserve(auk_budget *b, size_t n) {
     if (!b) return true;
     pthread_mutex_lock(&b->lock);
     bool ok = b->available >= n;
@@ -39,33 +39,33 @@ static bool reserve(teal_budget *b, size_t n) {
     pthread_mutex_unlock(&b->lock);
     return ok;
 }
-static void refund(teal_budget *b, size_t bytes) {
+static void refund(auk_budget *b, size_t bytes) {
     if (!b) return;
     pthread_mutex_lock(&b->lock);
     b->available += bytes;
     pthread_mutex_unlock(&b->lock);
 }
-void teal_output_destroy(teal_output *o) {
+void auk_output_destroy(auk_output *o) {
     if (!o) return;
     r_end_iter(&o->it);
     r_clean(&o->result);
     refund(o->budget, o->work.max);
     free(o);
 }
-teal_run_stats teal_output_stats(const teal_output *o) { return o ? o->work.stats : (teal_run_stats){0}; }
-const teal_schema *teal_output_schema(const teal_output *o) { return o ? &o->schema : NULL; }
-teal_status teal_output_next(teal_output *o, const cell **row) {
-    if (!o || !row) return TEAL_INVALID;
+auk_run_stats auk_output_stats(const auk_output *o) { return o ? o->work.stats : (auk_run_stats){0}; }
+const auk_schema *auk_output_schema(const auk_output *o) { return o ? &o->schema : NULL; }
+auk_status auk_output_next(auk_output *o, const cell **row) {
+    if (!o || !row) return AUK_INVALID;
     return r_next(&o->it, row);
 }
-static teal_status explain(execution *x, teal_output *o) {
+static auk_status explain(execution *x, auk_output *o) {
     row_store *out = &o->result;
     out->work = x->work;
     out->limit = UINT64_MAX;
     out->width = 1;
-    out->types[0] = KIND(TEAL_TEXT);
+    out->types[0] = KIND(AUK_TEXT);
     o->schema.count = 1;
-    o->schema.fields[0].type = KIND(TEAL_TEXT);
+    o->schema.fields[0].type = KIND(AUK_TEXT);
     strcpy(o->schema.fields[0].name, "plan");
     for (unsigned i = 0; i < x->p->stages; i++) {
         const stage *s = x->p->steps + i;
@@ -106,8 +106,8 @@ static teal_status explain(execution *x, teal_output *o) {
     }
     return r_finish(out);
 }
-teal_status teal_run(const teal_catalog *cat, const teal_program *p, const cell *args, size_t n,
-                     const teal_run_options *options, teal_output **out, teal_error *e) {
+auk_status auk_run(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
+                     const auk_run_options *options, auk_output **out, auk_error *e) {
     return r_run_into(cat, p, args, n, options, out, e, NULL);
 }
 
@@ -123,23 +123,23 @@ bool r_release_execution(execution *x) {
     return indexed;
 }
 
-static teal_status run_query(const teal_catalog *cat, const teal_program *p, const cell *args, size_t n,
-                             const teal_run_options *options, teal_output **out, teal_error *e,
+static auk_status run_query(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
+                             const auk_run_options *options, auk_output **out, auk_error *e,
                              struct column_sink *sink, bool allow_indexes) {
-    if (e) *e = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+    if (e) *e = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    if (!cat || !p || (n && !args)) return TEAL_INVALID;
-    if (n != p->params) return TEAL_ARGUMENT_COUNT;
+    if (!cat || !p || (n && !args)) return AUK_INVALID;
+    if (n != p->params) return AUK_ARGUMENT_COUNT;
     TRY(r_verify(cat, p));
     for (size_t i = 0; i < n; i++) TRY(r_valid(p->args[i], args[i]));
-    teal_run_options opt = options ? *options : (teal_run_options){0};
-    if (!opt.max_bytes) opt.max_bytes = TEAL_DEFAULT_QUERY_BYTES;
-    if (!reserve(opt.shared, opt.max_bytes)) return TEAL_RESOURCE_LIMIT;
-    teal_output *o = calloc(1, sizeof(*o));
+    auk_run_options opt = options ? *options : (auk_run_options){0};
+    if (!opt.max_bytes) opt.max_bytes = AUK_DEFAULT_QUERY_BYTES;
+    if (!reserve(opt.shared, opt.max_bytes)) return AUK_RESOURCE_LIMIT;
+    auk_output *o = calloc(1, sizeof(*o));
     if (!o) {
         refund(opt.shared, opt.max_bytes);
-        return TEAL_NO_MEMORY;
+        return AUK_NO_MEMORY;
     }
     o->budget = opt.shared;
     o->work.max = opt.max_bytes;
@@ -152,7 +152,7 @@ static teal_status run_query(const teal_catalog *cat, const teal_program *p, con
                    .prune = !opt.no_prune,
                    .allow_indexes = allow_indexes && !opt.spill && !opt.no_prune,
                    .sink = sink};
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     if (p->explain) rc = explain(&x, o);
     else {
         unsigned last = p->stages - 1;
@@ -161,19 +161,19 @@ static teal_status run_query(const teal_catalog *cat, const teal_program *p, con
     }
     bool indexed = r_release_execution(&x);
     if (rc) {
-        teal_output_destroy(o);
-        if (indexed && (rc == TEAL_RESOURCE_LIMIT || rc == TEAL_NO_MEMORY))
+        auk_output_destroy(o);
+        if (indexed && (rc == AUK_RESOURCE_LIMIT || rc == AUK_NO_MEMORY))
             return run_query(cat, p, args, n, options, out, e, sink, false);
         return rc;
     }
     o->it.store = &o->result;
     o->work.stats.peak_bytes = o->work.peak;
     *out = o;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status r_run_into(const teal_catalog *cat, const teal_program *p, const cell *args, size_t n,
-                       const teal_run_options *options, teal_output **out, teal_error *e,
+auk_status r_run_into(const auk_catalog *cat, const auk_program *p, const cell *args, size_t n,
+                       const auk_run_options *options, auk_output **out, auk_error *e,
                        struct column_sink *sink) {
     return run_query(cat, p, args, n, options, out, e, sink, true);
 }

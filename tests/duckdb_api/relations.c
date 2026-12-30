@@ -20,12 +20,12 @@ static void seek(duckdb_connection c) {
     CHECK(!duckdb_prepare(c, sql, &p));
     dc_statement *s = dc_stmt(p);
     for (int i = 0; i < 2; i++) {
-        teal_output *out = NULL;
-        teal_run_options opt = {.no_prune = i != 0};
-        CHECK(!teal_run(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL));
-        teal_run_stats stats = teal_output_stats(out);
+        auk_output *out = NULL;
+        auk_run_options opt = {.no_prune = i != 0};
+        CHECK(!auk_run(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL));
+        auk_run_stats stats = auk_output_stats(out);
         CHECK(stats.scanned == (i ? 32 + 32 * 1024 : 32 + 1024 + 1024));
-        teal_output_destroy(out);
+        auk_output_destroy(out);
     }
     duckdb_result r;
     CHECK(!duckdb_execute_prepared(p, &r));
@@ -135,15 +135,15 @@ static void filters(duckdb_connection c) {
     duckdb_destroy_prepare(&p);
 }
 
-static void expect_error(duckdb_connection c, const char *sql, teal_status expected) {
+static void expect_error(duckdb_connection c, const char *sql, auk_status expected) {
     current = sql;
     duckdb_prepared_statement p = NULL;
     CHECK(!duckdb_prepare(c, sql, &p));
     dc_statement *s = dc_stmt(p);
     for (int i = 0; i < 2; i++) {
-        teal_output *out = NULL;
-        teal_run_options options = {.no_prune = i != 0};
-        CHECK(teal_run(s->db->catalog, s->program, NULL, 0, &options, &out, NULL) == expected);
+        auk_output *out = NULL;
+        auk_run_options options = {.no_prune = i != 0};
+        CHECK(auk_run(s->db->catalog, s->program, NULL, 0, &options, &out, NULL) == expected);
         CHECK(out == NULL);
     }
     duckdb_destroy_prepare(&p);
@@ -188,11 +188,11 @@ static void intermediate(duckdb_connection c) {
     dc_statement *s = dc_stmt(p);
     uint64_t scanned[2];
     for (int i = 0; i < 2; i++) {
-        teal_output *out = NULL;
-        teal_run_options opt = {.no_prune = i != 0};
-        CHECK(!teal_run(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL));
-        scanned[i] = teal_output_stats(out).scanned;
-        teal_output_destroy(out);
+        auk_output *out = NULL;
+        auk_run_options opt = {.no_prune = i != 0};
+        CHECK(!auk_run(s->db->catalog, s->program, NULL, 0, &opt, &out, NULL));
+        scanned[i] = auk_output_stats(out).scanned;
+        auk_output_destroy(out);
     }
     CHECK(scanned[0] < scanned[1] / 2);
     duckdb_destroy_prepare(&p);
@@ -257,19 +257,19 @@ static void pipelines(duckdb_connection c) {
     expect_error(c,
                  "SELECT f.tag FROM facts f,dim d WHERE f.k=d.k AND CAST(f.tag AS INTEGER)=4 "
                  "AND d.s='absent'",
-                 TEAL_CONVERSION);
+                 AUK_CONVERSION);
     expect_error(c,
                  "SELECT f.tag FROM facts f,dim d WHERE f.k=d.k AND d.s='absent' "
                  "AND CAST(f.tag AS INTEGER)=4 AND f.d=3",
-                 TEAL_CONVERSION);
+                 AUK_CONVERSION);
     expect_error(c,
                  "SELECT id FROM parents WHERE EXISTS (SELECT CAST(s AS INTEGER) FROM dim "
                  "WHERE k=id) AND id=0",
-                 TEAL_CONVERSION);
+                 AUK_CONVERSION);
 }
 
 static atomic_uint partitions;
-static teal_status tracked_scan(const column_store *store, visitor emit, void *state,
+static auk_status tracked_scan(const column_store *store, visitor emit, void *state,
                                 const scan_filter *filter) {
     if (filter && filter->until_row)
         atomic_fetch_add(&partitions, 1);
@@ -340,7 +340,7 @@ static void ordered_reductions(duckdb_connection c) {
     compare(c, "SELECT k FROM prices GROUP BY k HAVING SUM(v)>=2.50 ORDER BY k DESC LIMIT 8", false, 0);
     setup(c, "CREATE TABLE large_values AS SELECT i//1000 AS k, "
              "999999999999999999::DECIMAL(18,0) AS v FROM range(65536) r(i)");
-    expect_error(c, "SELECT k FROM large_values GROUP BY k HAVING SUM(v)<1", TEAL_OVERFLOW);
+    expect_error(c, "SELECT k FROM large_values GROUP BY k HAVING SUM(v)<1", AUK_OVERFLOW);
 }
 
 static void indexes(duckdb_connection c) {
@@ -453,7 +453,7 @@ static void grouped_filters(duckdb_connection c) {
             false, 0);
     setup(c, "DROP TABLE runs");
 
-    /* Check tie stability and null placement independently of Teal's
+    /* Check tie stability and null placement independently of Auk's
      * comparison sort. The final high-cardinality key forces fallback. */
     for (int high = 0; high < 2; high++) {
         duckdb_result r =
@@ -474,8 +474,8 @@ static void grouped_filters(duckdb_connection c) {
 /* Track only successful vectorized join trees. The no-prune reference
  * retains the ordinary executor and independent scalar scans. */
 static unsigned trees;
-static teal_status track_batch(const batch_query *q, bool *handled) {
-    teal_status rc = dc_batch(q, handled);
+static auk_status track_batch(const batch_query *q, bool *handled) {
+    auk_status rc = dc_batch(q, handled);
     if (q->path && !rc && *handled)
         trees++;
     return rc;
@@ -485,10 +485,10 @@ static uint64_t scan_count(duckdb_connection c, const char *sql) {
     duckdb_prepared_statement p = NULL;
     CHECK(!duckdb_prepare(c, sql, &p));
     dc_statement *s = dc_stmt(p);
-    teal_output *out = NULL;
-    CHECK(!teal_run(s->db->catalog, s->program, NULL, 0, NULL, &out, NULL));
-    uint64_t scanned = teal_output_stats(out).scanned;
-    teal_output_destroy(out);
+    auk_output *out = NULL;
+    CHECK(!auk_run(s->db->catalog, s->program, NULL, 0, NULL, &out, NULL));
+    uint64_t scanned = auk_output_stats(out).scanned;
+    auk_output_destroy(out);
     duckdb_destroy_prepare(&p);
     return scanned;
 }
@@ -566,7 +566,7 @@ static void shared_aggregates(duckdb_connection c) {
              "CASE WHEN i%13=0 THEN NULL ELSE (i%9-4)::DECIMAL(9,2) END AS price, "
              "i%7 AS units FROM range(98321) t(i)");
     setup(c, "CREATE TABLE zones AS SELECT i AS z, (i%3)::VARCHAR AS tag FROM range(5) t(i)");
-    teal_catalog *cat = dc_conn(c)->db->catalog;
+    auk_catalog *cat = dc_conn(c)->db->catalog;
     source *samples = r_find(cat, "samples"), *keys = r_find(cat, "keys"), *zones = r_find(cat, "zones");
     samples->batch = keys->batch = zones->batch = track_batch;
     const char *common = "SELECT g,SUM(price*units) AS amount FROM samples,keys,zones "
@@ -650,7 +650,7 @@ static void shared_aggregates(duckdb_connection c) {
     setup(c, "CREATE TABLE amounts(k BIGINT, v DECIMAL(18,0))");
     setup(c, "INSERT INTO amounts VALUES (1,999999999999999999),(2,1),(3,NULL)");
     expect_error(c, "SELECT k,SUM(v),(SELECT SUM(v) FROM amounts) FROM amounts GROUP BY k",
-                 TEAL_OVERFLOW);
+                 AUK_OVERFLOW);
     compare(c,
             "SELECT k,SUM(v),CASE WHEN k<0 THEN (SELECT SUM(v) FROM amounts) ELSE 0 END "
             "FROM amounts GROUP BY k ORDER BY k",
@@ -697,7 +697,7 @@ static void joined_values(duckdb_connection c) {
         "i%7 AS zone FROM range(13) r(i)");
     setup(c, "CREATE TABLE rates AS SELECT i//2 AS pid,i%2 AS side,"
              "CASE WHEN i%11=0 THEN NULL ELSE (i%7-3)::DECIMAL(8,2) END AS price FROM range(8192) r(i)");
-    teal_catalog *cat = dc_conn(c)->db->catalog;
+    auk_catalog *cat = dc_conn(c)->db->catalog;
     source *tx = r_find(cat, "tx"), *dims = r_find(cat, "dims"), *rates = r_find(cat, "rates");
     CHECK(rates->store->access[0] && rates->store->access[0]->next);
     tx->batch = dims->batch = rates->batch = track_batch;
@@ -802,7 +802,7 @@ static void joined_values(duckdb_connection c) {
     expect_error(c,
                  "SELECT oid,name,tag,SUM(cost) AS total FROM tx,owners,dims "
                  "WHERE fk=oid AND region=did GROUP BY oid,name,tag ORDER BY total LIMIT 1",
-                 TEAL_OVERFLOW);
+                 AUK_OVERFLOW);
     compare(c,
             "SELECT tag,SUM(v) FROM tx,dims,owners WHERE fk=oid AND dk=did "
             "AND fee=zone GROUP BY tag ORDER BY tag",
@@ -912,10 +912,10 @@ static void fixed_reductions(duckdb_connection c) {
     }
     compare(c, "SELECT k,SUM(x),AVG(x),SUM(amount),COUNT(*) FROM extremes GROUP BY k", false, 0);
     compare(c, "SELECT k,SUM(x+1),SUM(amount*2),COUNT(*) FROM extremes WHERE k=2 GROUP BY k", false, 0);
-    expect_error(c, "SELECT k,SUM(amount*2),COUNT(*) FROM extremes GROUP BY k", TEAL_OVERFLOW);
-    expect_error(c, "SELECT k,SUM(x+1),COUNT(*) FROM extremes GROUP BY k", TEAL_OVERFLOW);
+    expect_error(c, "SELECT k,SUM(amount*2),COUNT(*) FROM extremes GROUP BY k", AUK_OVERFLOW);
+    expect_error(c, "SELECT k,SUM(x+1),COUNT(*) FROM extremes GROUP BY k", AUK_OVERFLOW);
     setup(c, "INSERT INTO extremes VALUES (2,2,999999999999999999)");
-    expect_error(c, "SELECT k,SUM(amount),COUNT(*) FROM extremes GROUP BY k", TEAL_OVERFLOW);
+    expect_error(c, "SELECT k,SUM(amount),COUNT(*) FROM extremes GROUP BY k", AUK_OVERFLOW);
     setup(c, "DROP TABLE extremes");
 }
 
@@ -1003,7 +1003,7 @@ static void correlated_pairs(duckdb_connection c) {
     expect_error(c,
                  "SELECT (SELECT COUNT(*) FROM pairs WHERE k=a AND tag=b AND v::INTEGER>0) "
                  "FROM requests WHERE seq=0",
-                 TEAL_CONVERSION);
+                 AUK_CONVERSION);
     setup(c, "DROP TABLE pairs");
     setup(c, "DROP TABLE requests");
 }
@@ -1041,7 +1041,7 @@ static void decimal_thresholds(duckdb_connection c) {
     }
     duckdb_destroy_prepare(&p);
     setup(c, "INSERT INTO measures VALUES (6,9999999999999999.99),(6,0.01)");
-    expect_error(c, "SELECT k FROM measures GROUP BY k HAVING SUM(v)<(SELECT 0)", TEAL_OVERFLOW);
+    expect_error(c, "SELECT k FROM measures GROUP BY k HAVING SUM(v)<(SELECT 0)", AUK_OVERFLOW);
     setup(c, "DROP TABLE measures");
 }
 
@@ -1193,11 +1193,11 @@ static void parallel_queries(void) {
     duckdb_database db = NULL;
     duckdb_connection c = NULL;
     CHECK(!duckdb_create_config(&cfg));
-    CHECK(duckdb_set_config(cfg, "teal_workers", "0") == DuckDBError);
-    CHECK(duckdb_set_config(cfg, "teal_workers", "17") == DuckDBError);
-    CHECK(duckdb_set_config(cfg, "teal_workers", "-4") == DuckDBError);
-    CHECK(duckdb_set_config(cfg, "teal_workers", "2.5") == DuckDBError);
-    CHECK(!duckdb_set_config(cfg, "teal_workers", "3"));
+    CHECK(duckdb_set_config(cfg, "auk_workers", "0") == DuckDBError);
+    CHECK(duckdb_set_config(cfg, "auk_workers", "17") == DuckDBError);
+    CHECK(duckdb_set_config(cfg, "auk_workers", "-4") == DuckDBError);
+    CHECK(duckdb_set_config(cfg, "auk_workers", "2.5") == DuckDBError);
+    CHECK(!duckdb_set_config(cfg, "auk_workers", "3"));
     CHECK(!duckdb_open_ext(NULL, &db, cfg, NULL));
     duckdb_destroy_config(&cfg);
     CHECK(!duckdb_connect(db, &c));
@@ -1275,7 +1275,7 @@ static void parallel_queries(void) {
             "WHERE k=id AND key_id=k AND i<1000 GROUP BY label ORDER BY 1",
             false, 0);
     CHECK(!atomic_load(&partitions));
-    expect_error(c, "SELECT SUM(1//(i-90000)) FROM readings", TEAL_DIVIDE_BY_ZERO);
+    expect_error(c, "SELECT SUM(1//(i-90000)) FROM readings", AUK_DIVIDE_BY_ZERO);
 
     /* Repeated left keys, an unmatched key, nullable matches and residuals. */
     setup(c, "CREATE TABLE ids AS SELECT i%33 AS id FROM range(66) t(i) ORDER BY id");
@@ -1366,6 +1366,6 @@ int main(void) {
     duckdb_disconnect(&c);
     duckdb_close(&db);
     parallel_queries();
-    printf("Teal relation and filter tests passed (%u assertions)\n", checks);
+    printf("Auk relation and filter tests passed (%u assertions)\n", checks);
     return 0;
 }

@@ -101,7 +101,7 @@ def export_tables(db, directory, profile="native"):
         data = fetch(db)
         types = [fixture_type(t, profile) for t in data.types]
         meta = {"name": name, "rows": len(data.rows), "fields": header,
-                "duckdb": data.types, "teal": types}
+                "duckdb": data.types, "auk": types}
         tables[name.lower()] = meta
         if None in types:
             meta["gap"] = ", ".join(sorted({t for t in data.types if not fixture_type(t, profile)}))
@@ -115,7 +115,7 @@ def export_tables(db, directory, profile="native"):
 
 
 def bindings(db, tables, sql):
-    """Parser-negative cases still need valid tables if Teal reaches binding."""
+    """Parser-negative cases still need valid tables if Auk reaches binding."""
     import duckdb
     try:
         names = {name.lower() for name in db.get_table_names(sql)}
@@ -133,5 +133,5 @@ def bindings(db, tables, sql):
         if "gap" in meta:
             gaps.append(f"{name} uses {meta['gap']}")
         else:
-            args.extend([meta["name"], ",".join(meta["teal"]), meta["file"]])
+            args.extend([meta["name"], ",".join(meta["auk"]), meta["file"]])
     return args, fixtures, "; ".join(gaps)

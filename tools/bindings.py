@@ -8,7 +8,7 @@ import sys
 
 def assemble(root, language, sources):
     folder = root / "bindings" / language
-    version = re.search(r'#define TEAL_VERSION "([^"]+)"', Path("include/teal.h").read_text())[1]
+    version = re.search(r'#define AUK_VERSION "([^"]+)"', Path("include/auk.h").read_text())[1]
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copytree(Path("bindings") / language, folder, dirs_exist_ok=True)
     shutil.copytree(Path("bindings/common"), folder / "common", dirs_exist_ok=True)

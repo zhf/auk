@@ -22,7 +22,7 @@ def main():
     for trial in range(3):
         for block in sizes[trial:] + sizes[:trial]:
             with tempfile.TemporaryDirectory(dir=out) as tmp:
-                path = Path(tmp) / "events.teal"
+                path = Path(tmp) / "events.auk"
                 create, append = run(out / "storage-write", path, str(block))
                 readers = ["direct", "sql"]
                 if trial % 2:

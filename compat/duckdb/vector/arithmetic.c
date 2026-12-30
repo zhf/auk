@@ -4,11 +4,11 @@
 #include "adapter.h"
 
 static inline double as_real(int64_t bits, dtype type, double divisor) {
-    return type.id == TEAL_DOUBLE ? dc_real(bits) : (double)bits / divisor;
+    return type.id == AUK_DOUBLE ? dc_real(bits) : (double)bits / divisor;
 }
 
 static void unpack(double *dst, const int64_t *src, dtype type, size_t n) {
-    if (type.id == TEAL_DOUBLE) {
+    if (type.id == AUK_DOUBLE) {
         memcpy(dst, src, n * sizeof(double));
     } else if (!type.scale) {
         for (size_t i = 0; i < n; i++) dst[i] = (double)src[i];
@@ -105,14 +105,14 @@ static bool decimal(const ins *n, dtype a, dtype b, const dc_vector *left, const
     return true;
 }
 
-bool dc_arithmetic(const teal_program *p, const ins *n, const dc_vector *left, const dc_vector *right,
+bool dc_arithmetic(const auk_program *p, const ins *n, const dc_vector *left, const dc_vector *right,
                    dc_vector *out, size_t count) {
     dtype a = p->code[n->a].type, b = p->code[n->b].type;
     if (out->nullable) {
         for (size_t i = 0; i < count; i++)
             out->nulls[i] = (left->nullable && left->nulls[i]) || (right && right->nullable && right->nulls[i]);
     }
-    if (n->type.id == TEAL_DOUBLE) return floating(n, a, b, left, right, out, count);
+    if (n->type.id == AUK_DOUBLE) return floating(n, a, b, left, right, out, count);
     if (n->op != OP_CAST) return decimal(n, a, b, left, right, out, count);
 
     /* Share the catalog's dialect-specific rounding and exact-cast rules. */

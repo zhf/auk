@@ -13,21 +13,21 @@
 
 /* Callers validate format limits before requesting a byte count. Reuse
  * the largest allocation and preserve ownership on a failed resize. */
-teal_status teal_reserve_bytes(uint8_t **buffer, size_t *capacity, size_t bytes) {
-    if (bytes <= *capacity) return TEAL_OK;
+auk_status auk_reserve_bytes(uint8_t **buffer, size_t *capacity, size_t bytes) {
+    if (bytes <= *capacity) return AUK_OK;
     uint8_t *p = realloc(*buffer, bytes);
-    if (!p) return TEAL_NO_MEMORY;
+    if (!p) return AUK_NO_MEMORY;
     *buffer = p;
     *capacity = bytes;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Scratch files contain only process-local records. They never become
  * database files. Unlink immediately so process death releases the storage. */
-int teal_temp_file(void) {
+int auk_temp_file(void) {
     const char *dir = getenv("TMPDIR");
     if (!dir || !*dir) dir = "/tmp";
-    const char suffix[] = "/teal-spill-XXXXXX";
+    const char suffix[] = "/auk-spill-XXXXXX";
     size_t n = strlen(dir);
     if (n > SIZE_MAX - sizeof(suffix)) return -1;
     char *path = malloc(n + sizeof(suffix));
@@ -45,19 +45,19 @@ int teal_temp_file(void) {
 
 /* Position-independent I/O for shared snapshots, spill runs and disk joins.
  * Keep the two public signatures const-correct and distinguish EOF from I/O failure. */
-static teal_status transfer(int fd, uint64_t pos, uint8_t *dst, const uint8_t *src, size_t n) {
-    if (pos > INT64_MAX || n > INT64_MAX - pos) return TEAL_RESOURCE_LIMIT;
+static auk_status transfer(int fd, uint64_t pos, uint8_t *dst, const uint8_t *src, size_t n) {
+    if (pos > INT64_MAX || n > INT64_MAX - pos) return AUK_RESOURCE_LIMIT;
     for (size_t done = 0; done < n;) {
         off_t at = (off_t)(pos + done);
         ssize_t k = src ? pwrite(fd, src + done, n - done, at) : pread(fd, dst + done, n - done, at);
         if (k < 0 && errno == EINTR) continue;
-        if (k <= 0) return !k && !src ? TEAL_CORRUPT : TEAL_IO;
+        if (k <= 0) return !k && !src ? AUK_CORRUPT : AUK_IO;
         done += (size_t)k;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status teal_read_at(int fd, uint64_t pos, void *dst, size_t n) { return transfer(fd, pos, dst, NULL, n); }
-teal_status teal_write_at(int fd, uint64_t pos, const void *src, size_t n) {
+auk_status auk_read_at(int fd, uint64_t pos, void *dst, size_t n) { return transfer(fd, pos, dst, NULL, n); }
+auk_status auk_write_at(int fd, uint64_t pos, const void *src, size_t n) {
     return transfer(fd, pos, NULL, src, n);
 }

@@ -3,8 +3,8 @@
 #include "api_client.h"
 #include <string.h>
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 20
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 20
 #endif
 enum {
     ROWS = 131072,
@@ -13,7 +13,7 @@ enum {
     MATCHES = 96,
     BYTES = 48,
     WARM = 4,
-    N = TEAL_API_CALLS
+    N = AUK_API_CALLS
 };
 _Static_assert(N > 0 && N <= 10000, "text calls must be between 1 and 10000");
 

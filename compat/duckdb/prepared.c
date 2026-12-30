@@ -11,7 +11,7 @@ duckdb_state duckdb_prepare(duckdb_connection conn, const char *sql, duckdb_prep
     s->db = s->session->db;
     s->handle.internal_ptr = s;
     *out = &s->handle;
-    teal_error e = {0};
+    auk_error e = {0};
     int lock = s->session->state == DC_ACTIVE && !s->session->snapshot ? pthread_rwlock_wrlock(&s->db->lock)
                                                                        : pthread_rwlock_rdlock(&s->db->lock);
     if (lock) {
@@ -19,21 +19,21 @@ duckdb_state duckdb_prepare(duckdb_connection conn, const char *sql, duckdb_prep
         strcpy(s->message, "catalog lock unavailable");
         return DuckDBError;
     }
-    teal_status rc = dc_bind_sql(s, sql, &e);
+    auk_status rc = dc_bind_sql(s, sql, &e);
     if (rc && s->session->state == DC_ACTIVE) s->session->state = DC_ABORTED;
     pthread_rwlock_unlock(&s->db->lock);
     if (!rc) return DuckDBSuccess;
     s->error = dc_error_type(rc);
-    snprintf(s->message, sizeof(s->message), "%s: %s (byte %zu)", teal_catalog_error_class(rc),
-             e.message ? e.message : teal_status_string(rc), e.offset);
+    snprintf(s->message, sizeof(s->message), "%s: %s (byte %zu)", auk_catalog_error_class(rc),
+             e.message ? e.message : auk_status_string(rc), e.offset);
     return DuckDBError;
 }
 void duckdb_destroy_prepare(duckdb_prepared_statement *h) {
     if (!h || !*h) return;
     dc_statement *s = dc_stmt(*h);
     for (int i = 0; i < s->count; i++) free(s->param[i].owned);
-    teal_program_destroy(s->program);
-    teal_program_destroy(s->returning);
+    auk_program_destroy(s->program);
+    auk_program_destroy(s->returning);
     free(s->projection);
     free(s->return_sql);
     free(s->sql);
@@ -155,26 +155,26 @@ static duckdb_state bind_cell(duckdb_prepared_statement h, idx_t i, dtype type, 
     return DuckDBSuccess;
 }
 duckdb_state duckdb_bind_null(duckdb_prepared_statement h, idx_t i) {
-    return bind_cell(h, i, KIND(TEAL_BIGINT), (cell){.is_null = 1});
+    return bind_cell(h, i, KIND(AUK_BIGINT), (cell){.is_null = 1});
 }
 #define BIND_INT(name, type, kind)                                                      \
     duckdb_state duckdb_bind_##name(duckdb_prepared_statement h, idx_t i, type value) { \
         return bind_cell(h, i, KIND(kind), (cell){.as.i = value});                      \
     }
-BIND_INT(boolean, bool, TEAL_BOOLEAN)
-BIND_INT(int8, int8_t, TEAL_INTEGER)
-BIND_INT(int16, int16_t, TEAL_INTEGER)
-BIND_INT(int32, int32_t, TEAL_INTEGER)
-BIND_INT(int64, int64_t, TEAL_BIGINT)
-BIND_INT(uint8, uint8_t, TEAL_INTEGER)
-BIND_INT(uint16, uint16_t, TEAL_INTEGER)
-BIND_INT(uint32, uint32_t, TEAL_BIGINT)
+BIND_INT(boolean, bool, AUK_BOOLEAN)
+BIND_INT(int8, int8_t, AUK_INTEGER)
+BIND_INT(int16, int16_t, AUK_INTEGER)
+BIND_INT(int32, int32_t, AUK_INTEGER)
+BIND_INT(int64, int64_t, AUK_BIGINT)
+BIND_INT(uint8, uint8_t, AUK_INTEGER)
+BIND_INT(uint16, uint16_t, AUK_INTEGER)
+BIND_INT(uint32, uint32_t, AUK_BIGINT)
 #undef BIND_INT
 duckdb_state duckdb_bind_hugeint(duckdb_prepared_statement h, idx_t i, duckdb_hugeint v) {
     char scratch[R_SCRATCH];
     cell c;
     r_wide_cell(dc_unpack(v), &c, scratch);
-    return bind_cell(h, i, KIND(TEAL_HUGEINT), c);
+    return bind_cell(h, i, KIND(AUK_HUGEINT), c);
 }
 duckdb_state duckdb_bind_uint64(duckdb_prepared_statement h, idx_t i, uint64_t v) {
     if (v <= INT64_MAX) return duckdb_bind_int64(h, i, (int64_t)v);
@@ -187,29 +187,29 @@ duckdb_state duckdb_bind_decimal(duckdb_prepared_statement h, idx_t i, duckdb_de
         char scratch[R_SCRATCH];
         cell value;
         r_wide_cell(wide, &value, scratch);
-        return bind_cell(h, i, (dtype){TEAL_DECIMAL, v.width, v.scale}, value);
+        return bind_cell(h, i, (dtype){AUK_DECIMAL, v.width, v.scale}, value);
     }
     if (wide < INT64_MIN || wide > INT64_MAX) return DuckDBError;
-    return bind_cell(h, i, (dtype){TEAL_DECIMAL, v.width, v.scale}, (cell){.as.i = (int64_t)wide});
+    return bind_cell(h, i, (dtype){AUK_DECIMAL, v.width, v.scale}, (cell){.as.i = (int64_t)wide});
 }
 duckdb_state duckdb_bind_double(duckdb_prepared_statement h, idx_t i, double value) {
-    return bind_cell(h, i, KIND(TEAL_DOUBLE), (cell){.as.real = value});
+    return bind_cell(h, i, KIND(AUK_DOUBLE), (cell){.as.real = value});
 }
 duckdb_state duckdb_bind_float(duckdb_prepared_statement h, idx_t i, float value) {
-    return bind_cell(h, i, KIND(TEAL_FLOAT), (cell){.as.real = value});
+    return bind_cell(h, i, KIND(AUK_FLOAT), (cell){.as.real = value});
 }
 duckdb_state duckdb_bind_date(duckdb_prepared_statement h, idx_t i, duckdb_date value) {
-    return bind_cell(h, i, KIND(TEAL_DATE), (cell){.as.i = value.days});
+    return bind_cell(h, i, KIND(AUK_DATE), (cell){.as.i = value.days});
 }
 duckdb_state duckdb_bind_timestamp(duckdb_prepared_statement h, idx_t i, duckdb_timestamp value) {
-    return bind_cell(h, i, KIND(TEAL_TIMESTAMP), (cell){.as.i = value.micros});
+    return bind_cell(h, i, KIND(AUK_TIMESTAMP), (cell){.as.i = value.micros});
 }
 duckdb_state duckdb_bind_timestamp_tz(duckdb_prepared_statement h, idx_t i, duckdb_timestamp value) {
-    return bind_cell(h, i, KIND(TEAL_TIMESTAMP_TZ), (cell){.as.i = value.micros});
+    return bind_cell(h, i, KIND(AUK_TIMESTAMP_TZ), (cell){.as.i = value.micros});
 }
 duckdb_state duckdb_bind_varchar_length(duckdb_prepared_statement h, idx_t i, const char *s, idx_t n) {
-    if (!s || n > TEAL_MAX_TEXT) return DuckDBError;
-    return bind_cell(h, i, KIND(TEAL_TEXT), (cell){.as.text = s, .length = (uint32_t)n});
+    if (!s || n > AUK_MAX_TEXT) return DuckDBError;
+    return bind_cell(h, i, KIND(AUK_TEXT), (cell){.as.text = s, .length = (uint32_t)n});
 }
 duckdb_state duckdb_bind_varchar(duckdb_prepared_statement h, idx_t i, const char *s) {
     return s ? duckdb_bind_varchar_length(h, i, s, strlen(s)) : DuckDBError;

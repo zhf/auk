@@ -1,7 +1,7 @@
 #define _DARWIN_C_SOURCE
 #define _DEFAULT_SOURCE
 #define _FILE_OFFSET_BITS 64
-/* TDB v1. Segments are immutable and named by a database-wide revision.
+/* AUKDB v1. Segments are immutable and named by a database-wide revision.
  * Two alternating manifests retain the last two publications. The catalog
  * directory itself is locked, so replacing a manifest cannot drop the lock. */
 #include "adapter.h"
@@ -41,36 +41,36 @@ static uint64_t decode(const uint8_t *p, unsigned n) {
     for (unsigned i = 0; i < n; ++i) value |= (uint64_t)p[i] << (8 * i);
     return value;
 }
-static teal_status flush(stream *s) {
-    if (!s->at) return TEAL_OK;
+static auk_status flush(stream *s) {
+    if (!s->at) return AUK_OK;
     uint8_t header[8];
     encode(header, s->at, 4);
-    encode(header + 4, teal_crc32(s->bytes, s->at), 4);
-    TRY(teal_write_at(s->fd, s->offset, header, sizeof(header)));
+    encode(header + 4, auk_crc32(s->bytes, s->at), 4);
+    TRY(auk_write_at(s->fd, s->offset, header, sizeof(header)));
     s->offset += sizeof(header);
-    if (teal_storage_fault("catalog_short_write")) {
-        TRY(teal_write_at(s->fd, s->offset, s->bytes, s->at / 2));
-        return TEAL_IO;
+    if (auk_storage_fault("catalog_short_write")) {
+        TRY(auk_write_at(s->fd, s->offset, s->bytes, s->at / 2));
+        return AUK_IO;
     }
-    TRY(teal_write_at(s->fd, s->offset, s->bytes, s->at));
+    TRY(auk_write_at(s->fd, s->offset, s->bytes, s->at));
     s->offset += s->at;
     s->at = 0;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status refill(stream *s) {
+static auk_status refill(stream *s) {
     uint8_t header[8];
-    if (s->length - s->offset < sizeof(header)) return TEAL_CORRUPT;
-    TRY(teal_read_at(s->fd, s->offset, header, sizeof(header)));
+    if (s->length - s->offset < sizeof(header)) return AUK_CORRUPT;
+    TRY(auk_read_at(s->fd, s->offset, header, sizeof(header)));
     s->offset += sizeof(header);
     s->at = 0;
     s->end = (unsigned)decode(header, 4);
-    if (!s->end || s->end > PAGE || s->end > s->length - s->offset) return TEAL_CORRUPT;
-    TRY(teal_read_at(s->fd, s->offset, s->bytes, s->end));
-    if (teal_crc32(s->bytes, s->end) != decode(header + 4, 4)) return TEAL_CORRUPT;
+    if (!s->end || s->end > PAGE || s->end > s->length - s->offset) return AUK_CORRUPT;
+    TRY(auk_read_at(s->fd, s->offset, s->bytes, s->end));
+    if (auk_crc32(s->bytes, s->end) != decode(header + 4, 4)) return AUK_CORRUPT;
     s->offset += s->end;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status put(stream *s, const void *data, size_t bytes) {
+static auk_status put(stream *s, const void *data, size_t bytes) {
     const uint8_t *p = data;
     while (bytes) {
         if (s->at == PAGE) TRY(flush(s));
@@ -80,9 +80,9 @@ static teal_status put(stream *s, const void *data, size_t bytes) {
         p += n;
         bytes -= n;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status get(stream *s, void *data, size_t bytes) {
+static auk_status get(stream *s, void *data, size_t bytes) {
     uint8_t *p = data;
     while (bytes) {
         if (s->at == s->end) TRY(refill(s));
@@ -92,23 +92,23 @@ static teal_status get(stream *s, void *data, size_t bytes) {
         bytes -= n;
         s->at += (unsigned)n;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status put_num(stream *s, uint64_t value, unsigned n) {
+static auk_status put_num(stream *s, uint64_t value, unsigned n) {
     uint8_t buf[8];
     encode(buf, value, n);
     return put(s, buf, n);
 }
-static teal_status get_num(stream *s, uint64_t *value, unsigned n) {
+static auk_status get_num(stream *s, uint64_t *value, unsigned n) {
     uint8_t buf[8];
     TRY(get(s, buf, n));
     *value = decode(buf, n);
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status number(stream *s, uint64_t *value) {
+static auk_status number(stream *s, uint64_t *value) {
     return s->write ? put_num(s, *value, 8) : get_num(s, value, 8);
 }
-static teal_status label(stream *s, char *name, size_t cap) {
+static auk_status label(stream *s, char *name, size_t cap) {
     if (s->write) {
         size_t n = strlen(name);
         TRY(put_num(s, n, 2));
@@ -116,23 +116,23 @@ static teal_status label(stream *s, char *name, size_t cap) {
     }
     uint64_t n;
     TRY(get_num(s, &n, 2));
-    if (n == 0 || n >= cap) return TEAL_CORRUPT;
+    if (n == 0 || n >= cap) return AUK_CORRUPT;
     TRY(get(s, name, n));
     name[n] = 0;
-    return teal_valid_text(name, n) ? TEAL_OK : TEAL_CORRUPT;
+    return auk_valid_text(name, n) ? AUK_OK : AUK_CORRUPT;
 }
-static teal_status format(stream *s, const char *magic) {
+static auk_status format(stream *s, const char *magic) {
     if (s->write) return put(s, magic, 8);
     uint8_t bytes[8];
     TRY(get(s, bytes, sizeof(bytes)));
-    return memcmp(magic, bytes, 8) ? TEAL_CORRUPT : TEAL_OK;
+    return memcmp(magic, bytes, 8) ? AUK_CORRUPT : AUK_OK;
 }
 
 typedef struct {
     stream *file;
     const column_store *store;
 } writer;
-static teal_status write_row(void *ctx, const cell *row) {
+static auk_status write_row(void *ctx, const cell *row) {
     writer *w = ctx;
     for (int i = 0; i < w->store->width; ++i) {
         cell v = row[i];
@@ -147,54 +147,54 @@ static teal_status write_row(void *ctx, const cell *row) {
             TRY(put_num(w->file, bits, 8));
         }
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* Creation and recovery must consume exactly the same schema bytes. */
-static teal_status table_header(stream *s, relation *spec, uint64_t id, uint64_t *rows) {
-    TRY(format(s, "TDB1DATA"));
+static auk_status table_header(stream *s, relation *spec, uint64_t id, uint64_t *rows) {
+    TRY(format(s, "AUKDATA1"));
     uint64_t revision = id, width = spec->schema.count;
     TRY(number(s, &revision));
-    if (revision != id) return TEAL_CORRUPT;
-    TRY(label(s, spec->name, TEAL_NAME));
+    if (revision != id) return AUK_CORRUPT;
+    TRY(label(s, spec->name, AUK_NAME));
     if (s->write) TRY(put_num(s, width, 1));
     else TRY(get_num(s, &width, 1));
-    if (!width || width > TEAL_FIELDS) return TEAL_CORRUPT;
+    if (!width || width > AUK_FIELDS) return AUK_CORRUPT;
     spec->schema.count = (uint32_t)width;
     for (unsigned j = 0; j < width; ++j) {
-        teal_field *f = spec->schema.fields + j;
-        TRY(label(s, f->name, TEAL_NAME));
+        auk_field *f = spec->schema.fields + j;
+        TRY(label(s, f->name, AUK_NAME));
         uint8_t type[3] = {f->type.id, f->type.precision, f->type.scale};
         if (s->write) TRY(put(s, type, sizeof(type)));
         else TRY(get(s, type, sizeof(type)));
         f->type = (dtype){type[0], type[1], type[2]};
     }
-    if (!r_schema(&spec->schema, true)) return TEAL_CORRUPT;
+    if (!r_schema(&spec->schema, true)) return AUK_CORRUPT;
     return number(s, rows);
 }
-static teal_status write_table(stream *s, const source *src) {
+static auk_status write_table(stream *s, const source *src) {
     relation spec = src->spec;
     uint64_t rows = src->store->n;
     TRY(table_header(s, &spec, src->store->revision, &rows));
     writer w = {s, src->store};
     return dc_scan(src->store, write_row, &w, NULL);
 }
-static teal_status read_row(stream *s, column_store *t, cell *row, size_t *capacity) {
+static auk_status read_row(stream *s, column_store *t, cell *row, size_t *capacity) {
     size_t used = 0;
     for (int i = 0; i < t->width; ++i) {
         uint64_t n;
         TRY(get_num(s, &n, 1));
-        if (n > 1) return TEAL_CORRUPT;
+        if (n > 1) return AUK_CORRUPT;
         row[i].is_null = (uint32_t)n;
         if (n) continue;
         dtype type = t->types[i];
         if (r_span(type)) {
             TRY(get_num(s, &n, 4));
-            if (n > (type.id == TEAL_TEXT ? TEAL_MAX_TEXT : 40)) return TEAL_CORRUPT;
-            if (n + 1 > t->work->max - used) return TEAL_RESOURCE_LIMIT;
+            if (n > (type.id == AUK_TEXT ? AUK_MAX_TEXT : 40)) return AUK_CORRUPT;
+            if (n + 1 > t->work->max - used) return AUK_RESOURCE_LIMIT;
             used += n + 1;
             if (n + 1 > capacity[i]) {
                 void *p = realloc((void *)row[i].as.text, n + 1);
-                if (!p) return TEAL_NO_MEMORY;
+                if (!p) return AUK_NO_MEMORY;
                 row[i].as.text = p;
                 capacity[i] = n + 1;
             }
@@ -205,22 +205,22 @@ static teal_status read_row(stream *s, column_store *t, cell *row, size_t *capac
             TRY(get_num(s, &n, 8));
             memcpy(&row[i].as, &n, sizeof(n));
         }
-        if (r_valid_span(type, row[i])) return TEAL_CORRUPT;
+        if (r_valid_span(type, row[i])) return AUK_CORRUPT;
     }
     return dc_append(t, &(dc_dictionary){0}, row);
 }
-static teal_status read_table(stream *s, dc_database *db, uint64_t id) {
+static auk_status read_table(stream *s, dc_database *db, uint64_t id) {
     relation spec = {0};
     uint64_t count = 0;
     TRY(table_header(s, &spec, id, &count));
-    if (r_find(db->catalog, spec.name) || count > s->length / spec.schema.count) return TEAL_CORRUPT;
+    if (r_find(db->catalog, spec.name) || count > s->length / spec.schema.count) return AUK_CORRUPT;
     column_store *t = dc_new_store(db, &spec.schema);
-    if (!t) return TEAL_NO_MEMORY;
+    if (!t) return AUK_NO_MEMORY;
     t->identity = ++db->generation;
     t->revision = id;
-    cell row[TEAL_FIELDS] = {0};
-    size_t capacity[TEAL_FIELDS] = {0};
-    teal_status rc = TEAL_OK;
+    cell row[AUK_FIELDS] = {0};
+    size_t capacity[AUK_FIELDS] = {0};
+    auk_status rc = AUK_OK;
     for (uint64_t i = 0; !rc && i < count; ++i) rc = read_row(s, t, row, capacity);
     for (int i = 0; i < t->width; ++i)
         if (capacity[i]) free((void *)row[i].as.text);
@@ -229,38 +229,38 @@ static teal_status read_table(stream *s, dc_database *db, uint64_t id) {
     return rc;
 }
 
-static teal_status manifest(stream *s, root *r, r_macro *macros, int *macro_count) {
-    TRY(format(s, "TDB1ROOT"));
+static auk_status manifest(stream *s, root *r, r_macro *macros, int *macro_count) {
+    TRY(format(s, "AUKROOT1"));
     TRY(number(s, &r->generation));
     TRY(number(s, &r->high));
     uint64_t n = r->count;
     TRY(number(s, &n));
-    if (!r->generation || n > R_TABLES || r->high == UINT64_MAX) return TEAL_CORRUPT;
+    if (!r->generation || n > R_TABLES || r->high == UINT64_MAX) return AUK_CORRUPT;
     r->count = (unsigned)n;
     for (unsigned i = 0; i < r->count; ++i) {
         TRY(number(s, r->ids + i));
-        if (!r->ids[i] || r->ids[i] > r->high) return TEAL_CORRUPT;
+        if (!r->ids[i] || r->ids[i] > r->high) return AUK_CORRUPT;
         for (unsigned j = 0; j < i; ++j)
-            if (r->ids[i] == r->ids[j]) return TEAL_CORRUPT;
+            if (r->ids[i] == r->ids[j]) return AUK_CORRUPT;
     }
     n = (uint64_t)*macro_count;
     TRY(number(s, &n));
-    if (n > R_MACROS) return TEAL_CORRUPT;
+    if (n > R_MACROS) return AUK_CORRUPT;
     *macro_count = (int)n;
     for (int i = 0; i < *macro_count; ++i) {
         r_macro *m = macros + i;
         TRY(label(s, m->name, sizeof(m->name)));
         n = (uint64_t)m->count;
         TRY(number(s, &n));
-        if (n > R_MACRO_ARGS) return TEAL_CORRUPT;
+        if (n > R_MACRO_ARGS) return AUK_CORRUPT;
         m->count = (int)n;
-        for (int j = 0; j < m->count; ++j) TRY(label(s, m->args[j], TEAL_NAME));
+        for (int j = 0; j < m->count; ++j) TRY(label(s, m->args[j], AUK_NAME));
         TRY(label(s, m->body, sizeof(m->body)));
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static void segment(char buf[40], uint64_t id) { snprintf(buf, 40, "table-%016" PRIx64 ".tseg", id); }
+static void segment(char buf[40], uint64_t id) { snprintf(buf, 40, "table-%016" PRIx64 ".aukseg", id); }
 static bool contains(const root *r, uint64_t id) {
     for (unsigned i = 0; i < r->count; ++i)
         if (r->ids[i] == id) return true;
@@ -280,32 +280,32 @@ static void reclaim(struct dc_disk *disk, const root *obsolete) {
 
 /* A crash can leave a temporary file and segments newer than the root.
  * Only collect reserved segment names inside an already validated catalog. */
-static teal_status recover_orphans(struct dc_disk *disk) {
+static auk_status recover_orphans(struct dc_disk *disk) {
     int fd = openat(disk->dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) return TEAL_IO;
+    if (fd < 0) return AUK_IO;
     DIR *dir = fdopendir(fd);
     if (!dir) {
         close(fd);
-        return TEAL_IO;
+        return AUK_IO;
     }
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     for (;;) {
         errno = 0;
         const struct dirent *entry = readdir(dir);
         if (!entry) {
-            if (errno) rc = TEAL_IO;
+            if (errno) rc = AUK_IO;
             break;
         }
         const char *name = entry->d_name;
         if (strcmp(name, ".pending")) {
-            if (strlen(name) != 27 || strncmp(name, "table-", 6) || strcmp(name + 22, ".tseg") ||
-                strspn(name + 6, "0123456789abcdef") != 16)
+            if (strlen(name) != sizeof("table-0000000000000000.aukseg") - 1 || strncmp(name, "table-", 6) ||
+                strcmp(name + 22, ".aukseg") || strspn(name + 6, "0123456789abcdef") != 16)
                 continue;
             uint64_t id = strtoull(name + 6, NULL, 16);
             if (contains(&disk->current, id) || contains(&disk->prior, id)) continue;
         }
         if (unlinkat(disk->dir, name, 0)) {
-            rc = TEAL_IO;
+            rc = AUK_IO;
             break;
         }
     }
@@ -313,12 +313,12 @@ static teal_status recover_orphans(struct dc_disk *disk) {
     return rc;
 }
 
-static teal_status publish_file(struct dc_disk *disk, const char *name, const source *table, root *next,
-                                const teal_catalog *catalog) {
+static auk_status publish_file(struct dc_disk *disk, const char *name, const source *table, root *next,
+                                const auk_catalog *catalog) {
     int fd = openat(disk->dir, ".pending", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return TEAL_IO;
+    if (fd < 0) return AUK_IO;
     stream s = {.fd = fd, .write = true};
-    teal_status rc;
+    auk_status rc;
     if (table) rc = write_table(&s, table);
     else {
         r_macro macros[R_MACROS];
@@ -327,21 +327,21 @@ static teal_status publish_file(struct dc_disk *disk, const char *name, const so
         rc = manifest(&s, next, macros, &n);
     }
     if (!rc) rc = flush(&s);
-    if (!rc && (teal_storage_fault(table ? "segment_sync" : "manifest_sync") || teal_sync_file(fd))) rc = TEAL_IO;
-    if (close(fd) && !rc) rc = TEAL_IO;
-    if (!rc && (teal_storage_fault(table ? "segment_rename" : "manifest_rename") ||
+    if (!rc && (auk_storage_fault(table ? "segment_sync" : "manifest_sync") || auk_sync_file(fd))) rc = AUK_IO;
+    if (close(fd) && !rc) rc = AUK_IO;
+    if (!rc && (auk_storage_fault(table ? "segment_rename" : "manifest_rename") ||
                 renameat(disk->dir, ".pending", disk->dir, name)))
-        rc = TEAL_IO;
+        rc = AUK_IO;
     if (rc) unlinkat(disk->dir, ".pending", 0);
     return rc;
 }
 
-teal_status dc_disk_write(dc_database *db, const teal_catalog *catalog) {
+auk_status dc_disk_write(dc_database *db, const auk_catalog *catalog) {
     struct dc_disk *disk = db->disk;
-    if (disk->uncertain || db->options.read_only) return TEAL_READ_ONLY;
-    if (disk->current.generation == UINT64_MAX || db->revision == UINT64_MAX) return TEAL_RESOURCE_LIMIT;
+    if (disk->uncertain || db->options.read_only) return AUK_READ_ONLY;
+    if (disk->current.generation == UINT64_MAX || db->revision == UINT64_MAX) return AUK_RESOURCE_LIMIT;
     root next = {.generation = disk->current.generation + 1, .high = db->revision};
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     for (int i = 0; !rc && i < catalog->n; ++i) {
         const source *src = catalog->entries + i;
         if (!src->store) continue;
@@ -353,7 +353,7 @@ teal_status dc_disk_write(dc_database *db, const teal_catalog *catalog) {
             rc = publish_file(disk, file, src, NULL, NULL);
         }
     }
-    if (!rc && (teal_storage_fault("segments_sync") || fsync(disk->dir))) rc = TEAL_IO;
+    if (!rc && (auk_storage_fault("segments_sync") || fsync(disk->dir))) rc = AUK_IO;
     if (!rc) rc = publish_file(disk, roots[next.generation & 1], NULL, &next, catalog);
     if (rc) {
         reclaim(disk, &next);
@@ -361,29 +361,29 @@ teal_status dc_disk_write(dc_database *db, const teal_catalog *catalog) {
     }
     /* The new root is visible. If directory sync fails, either version may
      * survive a crash. Forbid further publication until the caller reopens. */
-    if (teal_storage_fault("publication_sync") || fsync(disk->dir)) {
+    if (auk_storage_fault("publication_sync") || fsync(disk->dir)) {
         disk->uncertain = true;
-        return TEAL_IO;
+        return AUK_IO;
     }
     root obsolete = disk->prior;
     disk->prior = disk->current;
     disk->current = next;
     reclaim(disk, &obsolete);
-    (void)teal_storage_fault("published");
-    return TEAL_OK;
+    (void)auk_storage_fault("published");
+    return AUK_OK;
 }
 
-static teal_status read_file(dc_database *db, const char *name, uint64_t id, root *r, r_macro *macros, int *count,
+static auk_status read_file(dc_database *db, const char *name, uint64_t id, root *r, r_macro *macros, int *count,
                              bool *missing) {
     int fd = openat(db->disk->dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         if (missing) *missing = errno == ENOENT;
-        return errno == ENOENT ? TEAL_CORRUPT : TEAL_IO;
+        return errno == ENOENT ? AUK_CORRUPT : AUK_IO;
     }
     stream s = {.fd = fd};
-    teal_status rc = teal_file_length(fd, &s.length);
+    auk_status rc = auk_file_length(fd, &s.length);
     if (!rc) rc = id ? read_table(&s, db, id) : manifest(&s, r, macros, count);
-    if (!rc && (s.at != s.end || s.length != s.offset)) rc = TEAL_CORRUPT;
+    if (!rc && (s.at != s.end || s.length != s.offset)) rc = AUK_CORRUPT;
     close(fd);
     return rc;
 }
@@ -395,7 +395,7 @@ typedef struct {
     bool missing;
 } record;
 
-static teal_status restore(dc_database *db, const record *rec) {
+static auk_status restore(dc_database *db, const record *rec) {
     const root *r = &rec->header;
     for (unsigned j = 0; j < r->count; ++j) {
         char name[40];
@@ -406,28 +406,28 @@ static teal_status restore(dc_database *db, const record *rec) {
     memcpy(db->catalog->macros, rec->macros, sizeof(rec->macros));
     db->revision = r->high;
     for (int i = 0; i < db->catalog->n; ++i) dc_index_columns(db->catalog->entries[i].store);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status load(dc_database *db) {
+static auk_status load(dc_database *db) {
     struct dc_disk *disk = db->disk;
     record slots[2] = {0};
     for (unsigned i = 0; i < 2; ++i) {
         record *slot = slots + i;
-        teal_status rc = read_file(db, roots[i], 0, &slot->header, slot->macros, &slot->count, &slot->missing);
-        if (rc && rc != TEAL_CORRUPT) return rc;
+        auk_status rc = read_file(db, roots[i], 0, &slot->header, slot->macros, &slot->count, &slot->missing);
+        if (rc && rc != AUK_CORRUPT) return rc;
         if (rc || (slot->header.generation & 1) != i) slot->header = (root){0};
     }
     int chosen = slots[1].header.generation > slots[0].header.generation;
     const record *latest = slots + chosen, *previous = slots + !chosen;
     disk->current = latest->header;
     disk->prior = previous->header;
-    if (!disk->current.generation) return TEAL_CORRUPT;
+    if (!disk->current.generation) return AUK_CORRUPT;
     bool intact = disk->current.generation == disk->prior.generation + 1 &&
                   (disk->prior.generation || previous->missing) && disk->current.high >= disk->prior.high;
-    if (!intact && !db->options.read_only) return TEAL_CORRUPT;
-    teal_status rc = restore(db, latest);
-    if (rc == TEAL_CORRUPT && db->options.read_only && disk->prior.generation) {
+    if (!intact && !db->options.read_only) return AUK_CORRUPT;
+    auk_status rc = restore(db, latest);
+    if (rc == AUK_CORRUPT && db->options.read_only && disk->prior.generation) {
         while (db->catalog->n) {
             int i = db->catalog->n - 1;
             dc_free_columns(db->catalog->entries[i].store);
@@ -439,28 +439,28 @@ static teal_status load(dc_database *db) {
     return recover_orphans(disk);
 }
 
-teal_status dc_disk_open(dc_database *db, const char *path, teal_error *e) {
+auk_status dc_disk_open(dc_database *db, const char *path, auk_error *e) {
     struct dc_disk *disk = calloc(1, sizeof(*disk));
-    if (!disk) return TEAL_NO_MEMORY;
+    if (!disk) return AUK_NO_MEMORY;
     db->disk = disk;
     disk->dir = -1;
     bool created = !db->options.read_only && mkdir(path, 0700) == 0;
     if (!created && !db->options.read_only && errno != EEXIST)
-        return db_error(e, TEAL_IO, "cannot create catalog directory");
+        return db_error(e, AUK_IO, "cannot create catalog directory");
     disk->dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (disk->dir < 0) return db_error(e, TEAL_IO, "cannot open catalog directory");
+    if (disk->dir < 0) return db_error(e, AUK_IO, "cannot open catalog directory");
     if (flock(disk->dir, (db->options.read_only ? LOCK_SH : LOCK_EX) | LOCK_NB))
-        return db_error(e, TEAL_BUSY, "catalog lock unavailable");
+        return db_error(e, AUK_BUSY, "catalog lock unavailable");
     if (!created) {
-        teal_status rc = load(db);
-        if (rc == TEAL_CORRUPT)
+        auk_status rc = load(db);
+        if (rc == AUK_CORRUPT)
             return db_error(e, rc, "damaged catalog, inspect a backup or reopen read-only for recovery");
         return rc;
     }
     int parent = openat(disk->dir, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (parent < 0) return TEAL_IO;
-    teal_status rc = dc_disk_write(db, db->catalog);
-    if (!rc && fsync(parent)) rc = TEAL_IO;
+    if (parent < 0) return AUK_IO;
+    auk_status rc = dc_disk_write(db, db->catalog);
+    if (!rc && fsync(parent)) rc = AUK_IO;
     close(parent);
     return rc;
 }

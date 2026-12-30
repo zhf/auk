@@ -4,10 +4,10 @@
 #include "api_client.h"
 #include <string.h>
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 10
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 10
 #endif
-enum { ROWS = 131072, WIDTH = 65536, WARM = 3, N = TEAL_API_CALLS };
+enum { ROWS = 131072, WIDTH = 65536, WARM = 3, N = AUK_API_CALLS };
 _Static_assert(N > 0 && N <= 10000, "invalid samples");
 #define INPUT "SELECT id,score FROM facts WHERE id>=? AND id<? ORDER BY "
 static const char *const queries[] = {INPUT "score DESC, id", INPUT "score DESC, id LIMIT 10",

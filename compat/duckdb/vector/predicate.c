@@ -11,7 +11,7 @@ typedef struct {
 
 /* Fold literal bounds only on success. Never move a failed conversion
  * ahead of a short-circuit predicate, or retain a span into local scratch. */
-bool dc_constant(const teal_program *p, const cell *args, const ins *n, cell *out) {
+bool dc_constant(const auk_program *p, const cell *args, const ins *n, cell *out) {
     if (n->op == OP_PARAM || n->op == OP_LIT) {
         *out = r_value(p, args, n);
         return true;
@@ -19,7 +19,7 @@ bool dc_constant(const teal_program *p, const cell *args, const ins *n, cell *ou
     const ins *a = p->code + n->a, *b = p->code + n->b;
     if (a->op != OP_LIT) return false;
     if (n->op == OP_CAST) {
-        if (n->type.id != TEAL_DATE && !r_timestamp(n->type)) return false;
+        if (n->type.id != AUK_DATE && !r_timestamp(n->type)) return false;
     } else if (n->op != OP_PLUS || !integral(n->type) || b->op != OP_LIT) return false;
     char buf[R_SCRATCH];
     cell rhs = n->b ? r_value(p, args, b) : (cell){0};
@@ -86,8 +86,8 @@ void dc_prepare_guard(dc_guard *g, const input_filter *f, int first, const colum
     g->local = false;
     g->safe = false;
     const input_filter *first_input = f;
-    int slots[2 * TEAL_FIELDS];
-    for (int i = 0; i < 2 * TEAL_FIELDS; i++) slots[i] = i >= first && i - first < width ? i - first : -1;
+    int slots[2 * AUK_FIELDS];
+    for (int i = 0; i < 2 * AUK_FIELDS; i++) slots[i] = i >= first && i - first < width ? i - first : -1;
     for (; f; f = f->consumer) {
         const stage *s = f->step;
         g->p = f->program;
@@ -99,9 +99,9 @@ void dc_prepare_guard(dc_guard *g, const input_filter *f, int first, const colum
         if (filter.id || !filter.safe || !f->consumer || f->consumer->step->outer) break;
         /* A forwarded stage projects only OP_FIELD instructions. Map
          * the next consumer's left slots back to this input. */
-        int next[TEAL_FIELDS];
+        int next[AUK_FIELDS];
         for (unsigned j = 0; j < s->schema.count; j++) next[j] = slots[g->p->code[s->values[j]].val];
-        for (unsigned j = 0; j < 2 * TEAL_FIELDS; j++) slots[j] = j < s->schema.count ? next[j] : -1;
+        for (unsigned j = 0; j < 2 * AUK_FIELDS; j++) slots[j] = j < s->schema.count ? next[j] : -1;
     }
     for (unsigned i = 1; i <= g->count; i++) {
         dc_test *test = g->tests + i;
@@ -140,7 +140,7 @@ void dc_prepare_guard(dc_guard *g, const input_filter *f, int first, const colum
         }
         test->simple = (integral(a) && integral(b)) ||
                        (!r_wide_decimal(a) && r_same(a, b) &&
-                        (a.id == TEAL_DATE || a.id == TEAL_TIMESTAMP || a.id == TEAL_DECIMAL));
+                        (a.id == AUK_DATE || a.id == AUK_TIMESTAMP || a.id == AUK_DECIMAL));
     }
 }
 

@@ -6,9 +6,9 @@
  * evaluated, including any additional equalities or non-key predicates. */
 typedef struct {
     uint16_t ref;
-    char alias[TEAL_NAME], names[TEAL_FIELDS][TEAL_NAME];
-    bool needed[TEAL_FIELDS];
-    int slot[TEAL_FIELDS];
+    char alias[AUK_NAME], names[AUK_FIELDS][AUK_NAME];
+    bool needed[AUK_FIELDS];
+    int slot[AUK_FIELDS];
     unsigned count;
     int tests[8], ntests;
     bool bound;
@@ -28,7 +28,7 @@ typedef struct {
 static bool field_token(const graph *g, tok *tokens, int n, endpoint *out) {
     if (n != 1 && n != 3) return false;
     if (word(tokens[0], "true") || word(tokens[0], "false") || word(tokens[0], "null")) return false;
-    char field[TEAL_NAME], alias[TEAL_NAME] = {0};
+    char field[AUK_NAME], alias[AUK_NAME] = {0};
     if (!ident(tokens[n - 1]) || sql_copy_tok(tokens[n - 1], field, sizeof(field))) return false;
     if (n == 3 && (!ident(tokens[0]) || tokens[1].kind != '.' || sql_copy_tok(tokens[0], alias, sizeof(alias))))
         return false;
@@ -149,17 +149,17 @@ static void local_test(parser *p, graph *g, int begin, int end) {
     if (k != '=' && k != NE && k != '<' && k != '>' && k != GE && k != LE && !word(t[op], "like")) return;
     int rhs = op + 1, length = n - rhs;
     if (length < 1) return;
-    if (type.id == TEAL_TEXT && length == 1 && t[rhs].kind == STR) {
+    if (type.id == AUK_TEXT && length == 1 && t[rhs].kind == STR) {
         /* Both operands have the same bytewise text semantics. */
-    } else if (type.id == TEAL_DATE && length == 6 && word(t[rhs], "cast") && t[rhs + 1].kind == '(' &&
+    } else if (type.id == AUK_DATE && length == 6 && word(t[rhs], "cast") && t[rhs + 1].kind == '(' &&
                t[rhs + 2].kind == STR && word(t[rhs + 3], "as") && word(t[rhs + 4], "date") &&
                t[rhs + 5].kind == ')') {
         char buf[32];
         cell v;
-        if (sql_copy_tok(t[rhs + 2], buf, sizeof(buf)) || teal_datum_parse(type, buf, &v)) return;
-    } else if ((type.id == TEAL_INTEGER || type.id == TEAL_BIGINT) && length == 1 && t[rhs].kind == NUM) {
+        if (sql_copy_tok(t[rhs + 2], buf, sizeof(buf)) || auk_datum_parse(type, buf, &v)) return;
+    } else if ((type.id == AUK_INTEGER || type.id == AUK_BIGINT) && length == 1 && t[rhs].kind == NUM) {
         int64_t v;
-        if (!teal_parse_i64(t[rhs].p, t[rhs].n, &v)) return;
+        if (!auk_parse_i64(t[rhs].p, t[rhs].n, &v)) return;
     } else {
         endpoint b;
         if (!field_token(g, t + rhs, length, &b) || b.table != a.table ||
@@ -197,7 +197,7 @@ static void collect_tests(parser *p, graph *g, int begin, int end) {
     local_test(p, g, first, end);
 }
 
-static teal_status push_tests(parser *p, const join_input *rel) {
+static auk_status push_tests(parser *p, const join_input *rel) {
     int saved = p->at;
     p->filtering = true;
     for (int i = 0; i < rel->ntests; i++) {
@@ -210,7 +210,7 @@ static teal_status push_tests(parser *p, const join_input *rel) {
     }
     p->filtering = false;
     p->at = saved;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* The current prefix is common to all candidate joins. Under uniform
@@ -252,17 +252,17 @@ static bool cheaper(join_cost candidate, join_cost best) {
     return candidate.column < best.column || (candidate.column == best.column && candidate.rows < best.rows);
 }
 
-static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int end, unsigned *width,
+static auk_status bind_graph(parser *p, graph *g, stage *input, int begin, int end, unsigned *width,
                               uint8_t *star_slots, bool *cross) {
     capture_input(p, g->tables, 0, input->left);
     g->count = 1;
     while (pop(p, ',')) {
-        if (g->count >= R_TABLES) return TEAL_RESOURCE_LIMIT;
+        if (g->count >= R_TABLES) return AUK_RESOURCE_LIMIT;
         uint16_t ref;
         TRY(sql_relation_id(p, 1, &ref));
         for (int i = 0; i < g->count; i++)
             if (!strcasecmp(g->tables[i].alias, p->alias[1]))
-                return fail(p, TEAL_BINDING, "duplicate table alias");
+                return fail(p, AUK_BINDING, "duplicate table alias");
         capture_input(p, &g->tables[g->count++], 1, ref);
     }
     if (!word(current(p), "where")) {
@@ -270,9 +270,9 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
             *cross = true;
             input->right = g->tables[1].ref;
             *width += g->tables[1].count;
-            return TEAL_OK;
+            return AUK_OK;
         }
-        return fail(p, TEAL_BINDING, "comma join requires a WHERE equality");
+        return fail(p, AUK_BINDING, "comma join requires a WHERE equality");
     }
     int where = p->at + 1, stop = where, last = p->n, level = 0;
     bool in_filter = true, star = false;
@@ -296,11 +296,11 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
     if (g->count == 2 && duck(p) && !mask) {
         for (int i = where; i < stop; ++i)
             if (word(p->tokens[i], "or"))
-                return fail(p, TEAL_BINDING, "use explicit CROSS JOIN for a disjunctive join");
+                return fail(p, AUK_BINDING, "use explicit CROSS JOIN for a disjunctive join");
         *cross = true;
         input->right = g->tables[1].ref;
         *width += g->tables[1].count;
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (g->count > 2) collect_tests(p, g, where, stop);
     /* Keep all names referenced in this SELECT, including possible outer
@@ -315,7 +315,7 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
         if (t.kind == '(') level++;
         if (t.kind == ')') level--;
         if (i < end && !level && t.kind == '*' && (i == begin || p->tokens[i - 1].kind == ',')) star = true;
-        char col[TEAL_NAME];
+        char col[AUK_NAME];
         if (!ident(t) || sql_copy_tok(t, col, sizeof(col))) continue;
         for (int j = 0; j < g->count; j++) {
             join_input *table = g->tables + j;
@@ -357,7 +357,7 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
                 a = l;
             }
         }
-        if (next < 0) return fail(p, TEAL_BINDING, "expected a connected equality join");
+        if (next < 0) return fail(p, AUK_BINDING, "expected a connected equality join");
         join_input *t = g->tables + next;
         strcpy(p->alias[1], t->alias);
         memcpy(p->names[1], t->names, sizeof(t->names));
@@ -368,14 +368,14 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
         if (step == g->count - 1) {
             *width = left + t->count;
             if (star) {
-                if (*width > TEAL_FIELDS) return TEAL_RESOURCE_LIMIT;
+                if (*width > AUK_FIELDS) return AUK_RESOURCE_LIMIT;
                 unsigned out = 0;
                 for (int j = 0; j < g->count; j++)
                     for (unsigned k = 0; k < g->tables[j].count; k++)
                         star_slots[out++] = (uint8_t)(j == next ? (int)(left + k) : g->tables[j].slot[k]);
             }
             p->s = input;
-            return TEAL_OK;
+            return AUK_OK;
         }
         TRY(sql_start(p));
         stage *s = p->s;
@@ -412,19 +412,19 @@ static teal_status bind_graph(parser *p, graph *g, stage *input, int begin, int 
         p->alias[0][0] = 0;
         input->left = R_SOURCE + p->plan->stages - 1;
     }
-    return TEAL_BINDING;
+    return AUK_BINDING;
 }
 
 /* An extra right-only ON condition belongs on the build side of a left
  * join. Applying it as a WHERE condition would drop unmatched left rows. */
-teal_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) {
+auk_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) {
     uint32_t nodes = p->plan->nodes, bytes = p->plan->bytes;
     TRY(sql_start(p));
     stage *s = p->s;
     s->left = input->left;
     s->right = input->right;
     p->filtering = true;
-    teal_status rc = sql_expr(p, 2, 0, &s->filter);
+    auk_status rc = sql_expr(p, 2, 0, &s->filter);
     p->filtering = false;
     TRY(rc);
     bool left = false, right = false;
@@ -437,7 +437,7 @@ teal_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) 
     }
     if (left) {
         if (!duck(p) || !right)
-            return fail(p, TEAL_BINDING, "additional ON condition must reference the build input");
+            return fail(p, AUK_BINDING, "additional ON condition must reference the build input");
         /* The full ON tree needs the probe row. Bind it in the join stage
          * and retain the leading equality for keyed candidate lookup. */
         *on = true;
@@ -448,13 +448,13 @@ teal_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) 
         --p->plan->stages;
         *s = (stage){0};
         p->s = input;
-        return TEAL_OK;
+        return AUK_OK;
     }
     for (unsigned i = s->lo; i <= p->plan->nodes; i++) {
         ins *n = p->plan->code + i;
         if (n->op == OP_FIELD) {
             n->val -= width;
-        } else if (n->op == OP_OUTER) return TEAL_BINDING;
+        } else if (n->op == OP_OUTER) return AUK_BINDING;
     }
     s->left = input->right;
     s->right = 0;
@@ -469,7 +469,7 @@ teal_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) 
     s->hi = p->plan->nodes + 1;
     input->right = R_SOURCE + p->plan->stages - 1;
     p->s = input;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Retain the simple equijoin path, including right-only build filters
@@ -477,7 +477,7 @@ teal_status sql_filter_right(parser *p, stage *input, unsigned width, bool *on) 
  * binder once the SELECT's dependencies are known. */
 bool sql_equality_prefix(parser *p, stage *s, int width) {
     int save = p->at, a, b;
-    teal_error *error = p->error;
+    auk_error *error = p->error;
     p->error = NULL;
     bool fields = !sql_field(p, &a) && pop(p, '=') && !sql_field(p, &b);
     p->error = error;
@@ -496,19 +496,19 @@ void sql_reverse_join(parser *p, stage *s, uint8_t *slots, unsigned left, unsign
     uint16_t ref = s->left;
     s->left = s->right;
     s->right = ref;
-    char temp[TEAL_NAME];
-    for (int i = -1; i < TEAL_FIELDS; i++) {
+    char temp[AUK_NAME];
+    for (int i = -1; i < AUK_FIELDS; i++) {
         char *a = i < 0 ? p->alias[0] : p->names[0][i];
         char *b = i < 0 ? p->alias[1] : p->names[1][i];
         memcpy(temp, a, sizeof(temp));
         memcpy(a, b, sizeof(temp));
         memcpy(b, temp, sizeof(temp));
     }
-    for (unsigned i = 0; i < total && i < TEAL_FIELDS; i++)
+    for (unsigned i = 0; i < total && i < AUK_FIELDS; i++)
         slots[i] = (uint8_t)(i < left ? total - left + i : i - left);
 }
 
-teal_status sql_bind_on(parser *p, join_clause *join) {
+auk_status sql_bind_on(parser *p, join_clause *join) {
     stage *s = p->s;
     p->filtering = true;
     TRY(sql_expr(p, 1, 0, &join->predicate));
@@ -526,13 +526,13 @@ teal_status sql_bind_on(parser *p, join_clause *join) {
         s->rkey = (uint8_t)((a->val < width ? b->val : a->val) - width);
         if (join->predicate == n - code) join->predicate = 0;
     } else join->nested = 1;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status sql_join_list(parser *p, stage *s, int begin, int end, unsigned *width, uint8_t *slots, bool *cross) {
+auk_status sql_join_list(parser *p, stage *s, int begin, int end, unsigned *width, uint8_t *slots, bool *cross) {
     graph *g = calloc(1, sizeof(*g));
-    if (!g) return TEAL_NO_MEMORY;
-    teal_status rc = bind_graph(p, g, s, begin, end, width, slots, cross);
+    if (!g) return AUK_NO_MEMORY;
+    auk_status rc = bind_graph(p, g, s, begin, end, width, slots, cross);
     free(g);
     return rc;
 }

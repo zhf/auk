@@ -67,12 +67,12 @@ def stopped(path, phase, operation):
 def header(data, slot):
     start = slot * ROOT
     h = data[start:start+ROOT]
-    verify(h[:8] == b"TEALROOT" and zlib.crc32(h[:-4]) == struct.unpack_from("<I", h, ROOT-4)[0],
+    verify(h[:8] == b"AUK_ROOT" and zlib.crc32(h[:-4]) == struct.unpack_from("<I", h, ROOT-4)[0],
            ("root", slot))
     version, schema, gen, pos, size, crc = struct.unpack_from("<IIQQQI", h, 8)
     verify((version, schema) == (1, 1) and (gen - 1) % 2 == slot, ("version", gen))
     manifest = data[pos:pos+size]
-    verify(zlib.crc32(manifest) == crc and manifest[:8] == b"TEALMAN1", ("manifest", pos))
+    verify(zlib.crc32(manifest) == crc and manifest[:8] == b"AUK_MAN1", ("manifest", pos))
     verify(struct.unpack_from("<Q", manifest, 16)[0] == gen, gen)
     return pos, size
 
@@ -113,22 +113,21 @@ def decode(data, slot):
 
 
 def previous_format(tmp):
-    # Frozen output of the M4 CLI: create from events.csv, append lookup.csv.
-    # Keep both commits, the NULL slots and the original on-disk CRCs.
+    # Frozen format-1 fixture with Auk signatures. Create from events.csv and append lookup.csv.
+    # Keep both commits, the NULL slots and their on-disk CRCs.
     original = zlib.decompress(base64.b64decode(
-        b"eNoLcXX0CfL3D2FkYGCAYRBoUoDQEVB+2MrUuQyjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYckAt"
-        b"c7tuCFr/nwkqF6MIoRug/PoD8/RGQ2wUjIJRMApGwSgYBaNgFIyCUTAKRsEoGHqg55vZ7/+wCX9Y"
-        b"x58ZSrNAaVYozQal2aE0B5R+bwRl8EDpFCj98z8EwGyTgNIVaAaBRiB8Hf0M0VcgwCxgcIBQMHEG"
-        b"BVR5dPUgfg3DxN/1hHzGhkZzoAXP/hQ0H51Ao3WgNkxgRNX4hRG7z2AOEUDzGROJPrtFhDqeD1XX"
-        b"AC8WLH0="
+        b"eJxzDPWOD/L3D2FkYGCAYRBoUoDQEVC+8p/dKxlGwSgYBaNgFIyCUTAKRsEoGAWjYBSMglEw5MADTacaR7T+PxNULkYR"
+        b"QjdA+Z5XHZ/T3YGjYBSMglEwCkbBKBgFo2AUjIJRMApGwSigGFQtyXz2HzbhD+v4M0NpFijNCqXZoDQ7lOaA0u+NoAwe"
+        b"KJ0CpX/+hwCYbRJQugLNINAIhK+jnyH6CgSYBQwOEAomzqCAKo+uHsSvYZj4u56Qz9jQaLiFULAf5hMYfQKN1oHaMIGR"
+        b"AQV8YcTuM5hDBNB8BhMn1me3iFDH86HqGgAqOS2w"
     ))
-    db = tmp / "m4.teal"
+    db = tmp / "m4.auk"
     db.write_bytes(original)
     expected = [(1, 50), (2, 12), (3, 100), (4, -7), (5, None), (6, 24), (7, 120), (8, 7),
                 (1, 100), (2, 100), (3, 200), (4, 200), (6, 300), (6, 400), (8, None), (None, 500)]
     verify_export(db, expected)
     verify(not info(db, 2, 16)["recovered"], "M4 file must load cleanly")
-    source, rebuilt = tmp / "legacy.csv", tmp / "rebuilt.teal"
+    source, rebuilt = tmp / "legacy.csv", tmp / "rebuilt.auk"
     source.write_text(encode(expected[:8]))
     cli("create", rebuilt, "--input", source)
     source.write_text(encode(expected[8:]))
@@ -140,10 +139,10 @@ def previous_format(tmp):
 
 
 def basic(tmp):
-    db = tmp / "native space.teal"
+    db = tmp / "native space.auk"
     source = tmp / "batch.csv"
     pq = tmp / "more.parquet"
-    compact = tmp / "compact.teal"
+    compact = tmp / "compact.auk"
     cli("create", db)
     verify_export(db, [])
     info(db, 1, 0)
@@ -212,7 +211,7 @@ def basic(tmp):
 
 
 def damage(tmp, first, second, rows):
-    db = tmp / "damaged.teal"
+    db = tmp / "damaged.auk"
     pos, size = header(second, 0)
     db.write_bytes(second)
     subprocess.run([FAULT, "fail", "segment_read", "append", db], check=True, timeout=15)
@@ -290,7 +289,7 @@ def damage(tmp, first, second, rows):
 
 
 def interruption(tmp, first, rows):
-    db = tmp / "interrupted.teal"
+    db = tmp / "interrupted.auk"
     addition = [(2, 50), (3, -8), (4, 3)]
     phases = ["before_segment", "partial_segment", "before_manifest", "partial_manifest",
               "data_sync", "before_root", "partial_root", "root_sync", "before_publish"]
@@ -312,14 +311,14 @@ def interruption(tmp, first, rows):
                ("continued after failure", phase))
     for phase in ("partial_segment", "data_sync", "partial_root", "root_sync",
                   "before_link", "directory_sync", "acknowledged"):
-        path = tmp / f"create-{phase}.teal"
+        path = tmp / f"create-{phase}.auk"
         stopped(path, phase, "create")
         if phase in ("directory_sync", "acknowledged"):
             verify_export(path, addition)
         else:
             verify(not path.exists(), ("early create", phase))
     for phase in ("partial_root", "root_sync", "before_link", "directory_sync"):
-        path = tmp / f"failure-{phase}.teal"
+        path = tmp / f"failure-{phase}.auk"
         result = subprocess.check_output([FAULT, "fail", phase, "create", path], timeout=15)
         if phase == "directory_sync":
             verify(b"commit outcome unknown" in result, phase)
@@ -339,7 +338,7 @@ def interruption(tmp, first, rows):
 
 
 def typed_interruption(tmp):
-    db = tmp / "words.teal"
+    db = tmp / "words.auk"
     batch = tmp / "words.csv"
     original = "event_id,amount\n1,café\n".encode()
     batch.write_bytes(original)

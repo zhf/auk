@@ -52,8 +52,8 @@ def archive(folder, dest, verify):
 
 
 def smoke(root):
-    runner = root/"bin"/"teal-runtime"
-    flags = ["--table","sales=examples/sales.tpack","--table","stores=examples/stores.tpack"]
+    runner = root/"bin"/"auk-runtime"
+    flags = ["--table","sales=examples/sales.aukpack","--table","stores=examples/stores.aukpack"]
     expected = 'Singapore,55.98,2\n"Paris, France",18.50,1\n東京,15.00,2\n'.encode()
     for extra in ([],["--spill","--memory-limit","512"]):
         actual=run(runner,"run",*flags,"--plan","examples/revenue.plan","--bind","date:2026-01-01",*extra,cwd=root)
@@ -65,45 +65,45 @@ def smoke(root):
                    "--bind","date:2026-01-01","--bind","2",*extra,cwd=root)
         if actual!=ranked:
             raise AssertionError(actual)
-    if (root/"bin"/"teal").exists():
-        actual=run(root/"bin"/"teal","query",*flags,"--sql",(root/"examples"/"revenue.sql").read_text(),
+    if (root/"bin"/"auk").exists():
+        actual=run(root/"bin"/"auk","query",*flags,"--sql",(root/"examples"/"revenue.sql").read_text(),
                    "--bind","date:2026-01-01",cwd=root)
         if actual!=expected:
             raise AssertionError(actual)
 
 
 def main(dest):
-    exe=dest/"teal"
+    exe=dest/"auk"
     version=run(exe,"--version").decode().strip().split()[-1]
     suffix=f"{version}-{platform.system().lower()}-{platform.machine()}"
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
-        runtime=Path(scratch)/("teal-runtime-"+suffix)
+        runtime=Path(scratch)/("auk-runtime-"+suffix)
         (runtime/"bin").mkdir(parents=True)
         (runtime/"examples").mkdir()
-        shutil.copy2(dest/"teal-runtime",runtime/"bin"/"teal-runtime")
+        shutil.copy2(dest/"auk-runtime",runtime/"bin"/"auk-runtime")
         flags=[]
         for table,types in [("sales","bigint,bigint,date,decimal(12,2),bigint"),("stores","bigint,text")]:
-            path=runtime/"examples"/(table+".tpack")
+            path=runtime/"examples"/(table+".aukpack")
             run(exe,"pack","--table",f"{table}=examples/{table}.csv","--schema",table+"="+types,"--output",path)
             flags+=["--table",table+"="+str(path)]
         plan=runtime/"examples/revenue.plan"
         run(exe,"compile",*flags,"--sql",Path("examples/revenue.sql").read_text(),"--param","date","--output",plan)
         run(exe,"compile",*flags,"--dialect","duckdb","--sql",Path("examples/ranked_sales.sql").read_text(),
             "--param","date","--param","bigint","--output",runtime/"examples/ranked_sales.plan")
-        print("CLI",exe.stat().st_size,"runtime",(dest/"teal-runtime").stat().st_size,"plan",plan.stat().st_size)
+        print("CLI",exe.stat().st_size,"runtime",(dest/"auk-runtime").stat().st_size,"plan",plan.stat().st_size)
         (runtime/"README.md").write_text(
-            "# Teal runtime "+version+"\n\nRun the supplied revenue plan from this directory.\n\n"
-            +'`'*3+"sh\n./bin/teal-runtime run --table sales=examples/sales.tpack \\\n"
-            "  --table stores=examples/stores.tpack --plan examples/revenue.plan \\\n"
+            "# Auk runtime "+version+"\n\n[aukdb.com](https://aukdb.com)\n\nRun the supplied revenue plan from this directory.\n\n"
+            +'`'*3+"sh\n./bin/auk-runtime run --table sales=examples/sales.aukpack \\\n"
+            "  --table stores=examples/stores.aukpack --plan examples/revenue.plan \\\n"
             "  --bind date:2026-01-01 --header\n"+'`'*3+"\n\n"
             "To rank cities by revenue, switch the plan to examples/ranked_sales.plan and "
             "append --bind 2 to retain the two highest ranks.\n\n"
-            "Use the matching Teal compiler to prepare other plans. Keep original source files and SQL. "
+            "Use the matching Auk compiler to prepare other plans. Keep original source files and SQL. "
             "The preview formats can change between releases.\n")
         archive(runtime,dest,smoke)
-        full=Path(scratch)/("teal-"+suffix)
+        full=Path(scratch)/("auk-"+suffix)
         shutil.copytree(runtime,full)
-        shutil.copy2(exe,full/"bin"/"teal")
+        shutil.copy2(exe,full/"bin"/"auk")
         # Include the optional benchmark sources and fixtures, keeping
         # dependency installations and local results out of the archive.
         extras = ["README.md", "Makefile", ".editorconfig", ".clang-format", ".github/workflows/preview.yml",
@@ -122,7 +122,7 @@ def main(dest):
             (full / path).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(path, full / path)
         (full/"README.md").write_text(
-            "# Teal developer preview "+version+"\n\nThe prebuilt CLI and runtime are in `bin/`. "
+            "# Auk developer preview "+version+"\n\nThe prebuilt CLI and runtime are in `bin/`. "
             "See [the catalog guide](docs/CATALOG.md) for usage and scope. "
             "The source tree includes the tests and the optional [reference tools](bench/reference/).\n\n"
             +Path("README.md").read_text())

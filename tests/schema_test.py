@@ -56,8 +56,8 @@ def typed(tmp):
     }
     source = tmp / "events.csv"
     for kind, (first, second, a, b) in samples.items():
-        path = tmp / (kind + ".teal")
-        compact = tmp / ("compact-" + kind + ".teal")
+        path = tmp / (kind + ".auk")
+        compact = tmp / ("compact-" + kind + ".auk")
         source.write_text(f"event_id,amount\n1,{first}\n2,\n3,{second}\n")
         run("create", path, "--amount-type", kind)
         run("append", path, "--input", source)
@@ -97,11 +97,11 @@ def typed(tmp):
             path.write_bytes(broken)
             verify(b"recovered" in run("info", path, warning=True).stderr, "invalid UTF-8 accepted")
             path.write_bytes(original)
-    query(tmp/"date.teal", "SELECT MIN(amount), MAX(amount) FROM events",
+    query(tmp/"date.auk", "SELECT MIN(amount), MAX(amount) FROM events",
           [["0001-01-01", "2000-02-29"]])
-    query(tmp/"timestamp.teal", "SELECT COUNT(*) FROM events WHERE amount < TIMESTAMP '1970-01-01T00:00:00Z'",
+    query(tmp/"timestamp.auk", "SELECT COUNT(*) FROM events WHERE amount < TIMESTAMP '1970-01-01T00:00:00Z'",
           [["2"]])
-    query(tmp/"text.teal", "SELECT COUNT(*) FROM events WHERE amount='東京'", [["2"]])
+    query(tmp/"text.auk", "SELECT COUNT(*) FROM events WHERE amount='東京'", [["2"]])
 
 
 def unicode_and_dates(tmp):
@@ -138,7 +138,7 @@ def unicode_and_dates(tmp):
                  .strftime("%Y-%m-%dT%H:%M:%S.%fZ")] for t in timestamps]
     query(path,"SELECT amount FROM events",expected,"--amount-type","timestamp")
     path.write_text("event_id,amount\n"+"1,猫\n2,a\n3,été\n"*6000)
-    db = tmp/"many.teal"
+    db = tmp/"many.auk"
     run("create",db,"--input",path,"--amount-type","text")
     run("append",db,"--input",path)
     verify(run("export",db).stdout.decode()=="event_id,amount\n"+"1,猫\n2,a\n3,été\n"*12000,

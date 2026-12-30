@@ -12,7 +12,7 @@ import sys
 import tempfile
 import zlib
 
-TEAL, RUNTIME = (Path(x).resolve(strict=True) for x in sys.argv[1:])
+AUK, RUNTIME = (Path(x).resolve(strict=True) for x in sys.argv[1:])
 checks = 0
 
 def verify(condition, context):
@@ -22,7 +22,7 @@ def verify(condition, context):
     checks += 1
 
 def run(*args, bad=False, runtime=False, env=None):
-    p = subprocess.run([RUNTIME if runtime else TEAL, *map(str,args)], capture_output=True,
+    p = subprocess.run([RUNTIME if runtime else AUK, *map(str,args)], capture_output=True,
                        timeout=60, env=env)
     if bad:
         verify(p.returncode > 0 and not p.stdout and p.stderr, (args,p.returncode,p.stdout[:100]))
@@ -125,7 +125,7 @@ def mutated_program(plan):
 
 def persistence(tmp,t,src):
     plan=tmp/"q.plan"
-    packed=tmp/"data.tpack"
+    packed=tmp/"data.aukpack"
     sql='SELECT region, SUM("order value") AS cost FROM orders WHERE day>=? GROUP BY region ORDER BY cost'
     run("compile",*t,"--sql",sql,"--param","date","--output",plan)
     run("compile",*t,"--sql",sql,"--param","date","--output",plan,bad=True)
@@ -193,7 +193,7 @@ def external(tmp):
           [[k,format(Decimal(v)/100,".2f")] for k,v in sorted(sums.items())],*flags)
     query(t,"SELECT DISTINCT fee FROM a ORDER BY fee",[[format(Decimal(fee)/100,".2f")] for fee in sorted({x[2] for x in vals})],*flags)
     run("query",*t,"--sql",sql,*flags,bad=True,env=dict(os.environ,TMPDIR=str(tmp/"absent")))
-    native=tmp/"native.teal"
+    native=tmp/"native.auk"
     run("create",native,"--input","examples/events.csv")
     query(["--table",f"s={native}"],"SELECT SUM(amount) FROM s WHERE event_id>=? AND event_id<?",
           [["117"]],"--bind",3,"--bind",7)
@@ -206,7 +206,7 @@ def native_segments(tmp):
     # A partial first block forces the next physical segment to cross logical
     # block boundaries. A later failure must never publish a partial result.
     src=tmp/"words.csv"
-    db=tmp/"words.teal"
+    db=tmp/"words.auk"
     src.write_text('event_id,amount\n0,first\n1,猫\n2,\n')
     run("create",db,"--input",src,"--amount-type","text")
     with src.open("w") as f:
@@ -219,7 +219,7 @@ def native_segments(tmp):
     query(tables,sql,[["33004","33003","London","猫"]],"--memory-limit",256)
     part=run("query",*tables,"--sql","SELECT COUNT(*) FROM words WHERE event_id>=3 AND event_id<7","--stats")
     verify(part.stdout==b"4\n" and b"skipped=3" in part.stderr,part.stderr)
-    pack=tmp/"converted.tpack"
+    pack=tmp/"converted.aukpack"
     run("pack",*tables,"--output",pack)
     query(["--table",f"words={pack}"],sql,[["33004","33003","London","猫"]])
     original=db.read_bytes()
@@ -242,13 +242,22 @@ def native_segments(tmp):
           "--spill","--memory-limit",13000)
 
 
-# Frozen format-1 program and TEALPK01 file written independently on
-# arm64 macOS and Linux. These inputs are never regenerated during tests.
+# Frozen format-1 program and AUK_PK01 file with independent cross-platform
+# payloads. The signatures and checksums are fixed before the test runs.
 def compatibility(root):
-    data=root/"fixture.tpack"
+    data=root/"fixture.aukpack"
     plan=root/"fixture.plan"
-    data.write_bytes(zlib.decompress(base64.b64decode("eNoLcXX0CfA2MGRjgABWIM4vSkktis9MYSAfFJfkF6UyUAQKchKTUylwAwvQiKLMZEpcwcbDVJqXWVLMMApGwSgYBaNgFIwCSsEzwbkXEoD0tiMVV2BijGhq0PnP/FH53iyofCY09SDzBTg77RhxyKPzX6CZf4cVv3tA5ic092nDzGEm4H7FAFR+EDNGawXD/CsvTtkw45BHt08Jzfy5zITD58KipjIWpHYfPvXKAbjjE+RXdizmn10scAxmLhuB8LmFFv4KzPj9CwD9eSc3")))
-    plan.write_bytes(zlib.decompress(base64.b64decode("eNoLcXX0CfBx9GNkYGCYUMXIkM5gdkQCyGZgbIIi9i6W4sSc1OJdDKxN7PlFKalF8Zkpu1iKS/KLUveyFuQkJqem7GRgaWQpKMpMTt3FzsbDVJqXWVL8fxSgglcMLPfAYdrAwNHAwP6/h4HlfwNQgC05P6c0N89wBxObENNoMBEPfjAwdzEwtjEBU1wDAwuQOY2BvQEUvExNoKDsYZBsYGBuATGBQiCVDCx9DMxgkr+BgbWBga2JYYgF+C0AomwZyg==")))
+    data.write_bytes(zlib.decompress(base64.b64decode(
+        b"eJxzDPWOD/A2MGRjgABWIM4vSkktis9MYSAfFJfkF6VSoB8ICnISk1MpcAML0IiizGRKXMHGw1Sal1lSTIERo2AUjIJR"
+        b"MApGwSiAAKnpds8SgPS2IxVXYGKMaGrQ+c/8UfneLKh8JjT1IPMFODvtGHHIo/NfoJl/hxW/e0DmJzT3acPMYUaTR1ev"
+        b"GIDKD0LTgOYdsPlXXpyyYcYhj26fEpr5c9EUYAufC4uaymDmonkXQ70ymvnIAORXdizmn10scAxmLhuaPHr43EILfwU0"
+        b"96P7FwDPxibC"
+    )))
+    plan.write_bytes(zlib.decompress(base64.b64decode(
+        b"eJxzDPWOD/Bx9GNkYGCYUMXIkM5gdkQCyGZgbIIi9i6W4sSc1OJdDKxN7PlFKalF8Zkpu1iKS/KLUveyFuQkJqem7GRg"
+        b"aWQpKMpMTt3FzsbDVJqXWVL8fxSgglcMLPfAYdrAwNHAwP6/h4HlfwNQgC05P6c0N89wBxObENNAO3IogR8MzF0MjG1M"
+        b"wBTXwMACZE5jYG8ABS9TEygoexgkGxiYW0BMoBBIJQNLHwMzmORvYGBtYGBrYhhiAX4LAAH+GeQ="
+    )))
     args=["--table",f"sales={data}","--plan",plan,"--bind","date:2026-01-01"]
     for rt in (False,True):
         verify(run("run",*args,runtime=rt).stdout==b"89.48\n","frozen preview file")

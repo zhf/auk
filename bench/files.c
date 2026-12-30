@@ -37,18 +37,18 @@ static void setup(duckdb_connection conn, const char *sql) {
 #endif
 
 #ifndef WITH_DUCKDB
-static void profile_join(const teal_table *right, int trial, const char *codec) {
+static void profile_join(const auk_table *right, int trial, const char *codec) {
     uint64_t build = 0, probe = 0;
     for (int i = 0; i < WARM + SAMPLES; ++i) {
-        teal_join_index index = {0};
-        size_t budget = TEAL_DEFAULT_QUERY_BYTES;
+        auk_join_index index = {0};
+        size_t budget = AUK_DEFAULT_QUERY_BYTES;
         uint64_t start = clock_ns();
-        check(teal_build_join(right, &budget, &index) == TEAL_OK, "build index");
+        check(auk_build_join(right, &budget, &index) == AUK_OK, "build index");
         uint64_t ready = clock_ns();
         int64_t sum = 0;
         for (int j = 0; j < KEYS * REPEATS; ++j) {
             int64_t key = j % KEYS;
-            size_t match = teal_find_join(&index, right, key, 0);
+            size_t match = auk_find_join(&index, right, key, 0);
             if (match) sum += right->amounts.values[match - 1];
         }
         uint64_t end = clock_ns();
@@ -59,36 +59,36 @@ static void profile_join(const teal_table *right, int trial, const char *codec) 
             probe += end - ready;
         }
     }
-    printf("teal,%s,%d,build_index,%d,%" PRIu64 "\n", codec, trial, SAMPLES, build);
-    printf("teal,%s,%d,probe_index,%d,%" PRIu64 "\n", codec, trial, SAMPLES, probe);
+    printf("auk,%s,%d,build_index,%d,%" PRIu64 "\n", codec, trial, SAMPLES, build);
+    printf("auk,%s,%d,probe_index,%d,%" PRIu64 "\n", codec, trial, SAMPLES, probe);
 }
 
 static void profile_projection(int trial, const char *codec) {
     for (int j = 0; j < 2; ++j) {
         bool filtered = (trial + j) % 2 == 0;
-        teal_input *input;
-        teal_error error;
-        teal_parquet_stats stats = {0};
+        auk_input *input;
+        auk_error error;
+        auk_parquet_stats stats = {0};
         int64_t lo = 523000, hi = lo + 4096;
         uint64_t start = clock_ns();
-        teal_status rc = filtered ?
-            teal_load_parquet_range("ordered.parquet", 16384, lo, hi, &input, &stats, &error) :
-            teal_load_parquet("ordered.parquet", 16384, &input, &error);
+        auk_status rc = filtered ?
+            auk_load_parquet_range("ordered.parquet", 16384, lo, hi, &input, &stats, &error) :
+            auk_load_parquet("ordered.parquet", 16384, &input, &error);
         uint64_t elapsed = clock_ns() - start;
-        check(rc == TEAL_OK, error.message);
+        check(rc == AUK_OK, error.message);
         if (filtered) {
             check(stats.rows_total == KEYS * REPEATS && stats.rows_selected == 4096 &&
                   stats.row_groups == 9 && stats.amount_chunks_skipped == 8, "group selection");
         }
-        teal_range_plan plan;
-        teal_result result;
-        check(teal_prepare_range(teal_input_table(input), TEAL_SUM_AMOUNT, &plan) == TEAL_OK, "prepare");
+        auk_range_plan plan;
+        auk_result result;
+        check(auk_prepare_range(auk_input_table(input), AUK_SUM_AMOUNT, &plan) == AUK_OK, "prepare");
         int64_t expected = 0;
         for (int64_t i = lo; i < hi; ++i) expected += i % 1009 + 1;
-        check(teal_execute_range(&plan, lo, hi, true, &result) == TEAL_OK && !result.is_null &&
+        check(auk_execute_range(&plan, lo, hi, true, &result) == AUK_OK && !result.is_null &&
               result.value == expected && result.rows_matched == 4096, "ordered result");
-        teal_input_destroy(input);
-        printf("teal,%s,%d,%s,1,%" PRIu64 "\n", codec, trial,
+        auk_input_destroy(input);
+        printf("auk,%s,%d,%s,1,%" PRIu64 "\n", codec, trial,
                filtered ? "ordered_filtered" : "ordered_full", elapsed);
     }
 }
@@ -105,14 +105,14 @@ int run_files(int trial, const char *codec) {
     setup(conn, "CREATE TABLE events AS SELECT * FROM read_parquet('events.parquet')");
     setup(conn, "CREATE TABLE lookup AS SELECT * FROM read_parquet('lookup.parquet')");
 #else
-    const char *name = "teal";
-    teal_input *events, *lookup;
-    teal_error error;
+    const char *name = "auk";
+    auk_input *events, *lookup;
+    auk_error error;
     uint64_t start = clock_ns();
-    teal_status rc = teal_load_parquet("events.parquet", TEAL_DEFAULT_BLOCK_ROWS, &events, &error);
-    check(rc == TEAL_OK, error.message);
-    rc = teal_load_parquet("lookup.parquet", TEAL_DEFAULT_BLOCK_ROWS, &lookup, &error);
-    check(rc == TEAL_OK, error.message);
+    auk_status rc = auk_load_parquet("events.parquet", AUK_DEFAULT_BLOCK_ROWS, &events, &error);
+    check(rc == AUK_OK, error.message);
+    rc = auk_load_parquet("lookup.parquet", AUK_DEFAULT_BLOCK_ROWS, &lookup, &error);
+    check(rc == AUK_OK, error.message);
 #endif
     uint64_t elapsed = clock_ns() - start;
     printf("%s,%s,%d,load,1,%" PRIu64 "\n", name, codec, trial, elapsed);
@@ -126,10 +126,10 @@ int run_files(int trial, const char *codec) {
         duckdb_state status = duckdb_prepare(conn, sql, &stmt);
         check(status == DuckDBSuccess, duckdb_prepare_error(stmt));
 #else
-        teal_statement *stmt;
-        rc = teal_prepare_ex(teal_input_table(events), join ? teal_input_table(lookup) : NULL,
-                             TEAL_NATIVE, sql, strlen(sql), &stmt, &error);
-        check(rc == TEAL_OK, error.message);
+        auk_statement *stmt;
+        rc = auk_prepare_ex(auk_input_table(events), join ? auk_input_table(lookup) : NULL,
+                             AUK_NATIVE, sql, strlen(sql), &stmt, &error);
+        check(rc == AUK_OK, error.message);
 #endif
         elapsed = 0;
         for (int i = 0; i < WARM + SAMPLES; ++i) {
@@ -152,12 +152,12 @@ int run_files(int trial, const char *codec) {
             int64_t value = duckdb_value_int64(&r, 0, 0);
             duckdb_destroy_result(&r);
 #else
-            teal_rows r;
-            rc = teal_execute_rows(stmt, bounds, 2, true, TEAL_DEFAULT_QUERY_BYTES, &r);
-            check(rc == TEAL_OK, teal_status_string(rc));
+            auk_rows r;
+            rc = auk_execute_rows(stmt, bounds, 2, true, AUK_DEFAULT_QUERY_BYTES, &r);
+            check(rc == AUK_OK, auk_status_string(rc));
             check(r.row_count == 1 && r.column_count == 1 && !r.rows[0].nulls, "result shape");
             int64_t value = r.rows[0].values[0];
-            teal_rows_destroy(&r);
+            auk_rows_destroy(&r);
 #endif
             uint64_t duration = clock_ns() - start;
             check(value == expected, "incorrect sum");
@@ -168,16 +168,16 @@ int run_files(int trial, const char *codec) {
 #ifdef WITH_DUCKDB
         duckdb_destroy_prepare(&stmt);
 #else
-        teal_release(stmt);
+        auk_release(stmt);
 #endif
     }
 #ifdef WITH_DUCKDB
     duckdb_disconnect(&conn);
     duckdb_close(&db);
 #else
-    profile_join(teal_input_table(lookup), trial, codec);
-    teal_input_destroy(lookup);
-    teal_input_destroy(events);
+    profile_join(auk_input_table(lookup), trial, codec);
+    auk_input_destroy(lookup);
+    auk_input_destroy(events);
     profile_projection(trial, codec);
 #endif
     fflush(stdout);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const workload = require('./workload.json');
 const order = process.argv[2];
 if (order === 'reference-first') require('@duckdb/node-api');
-const teal = require('tealdb');
+const auk = require('aukdb');
 if (!order) assert.throws(() => require.resolve('@duckdb/node-api'));
 
 async function example(writer, reader) {
@@ -27,7 +27,7 @@ async function main() {
     await example(a,b);
     a.closeSync(); b.closeSync(); ref.closeSync();
   }
-  const db = await teal.Database.create();
+  const db = await auk.Database.create();
   const a = await db.connect(), b = await db.connect();
   await example(a, b);
   const p = await a.prepare('UPDATE accounts SET balance=balance+$delta WHERE id=$id RETURNING balance');
@@ -51,8 +51,8 @@ async function main() {
   const vals = [null,true,0,2.5,0n,2n**53n+1n,-(2n**127n),2n**127n-1n,'😀',''];
   for (const v of vals) assert.deepEqual((await a.run('SELECT ? AS x',[v])).getRows(),[[v]]);
   const typed = await a.run('SELECT ? AS x, ? AS x, ? AS d, ? AS z', [
-    teal.decimal('9999999999999999999999999999.0000000001'), teal.timestamp('1969-12-31 23:59:59.999999'),
-    teal.date('2000-02-29'), teal.timestampTZ('1970-01-01 00:45:00.000001+00:45')]);
+    auk.decimal('9999999999999999999999999999.0000000001'), auk.timestamp('1969-12-31 23:59:59.999999'),
+    auk.date('2000-02-29'), auk.timestampTZ('1970-01-01 00:45:00.000001+00:45')]);
   assert.deepEqual(typed.columnNames(), ['x','x','d','z']);
   assert.deepEqual(typed.getRows(), [['9999999999999999999999999999.0000000001','1969-12-31 23:59:59.999999',
     '2000-02-29','1970-01-01 00:00:00.000001+00']]);

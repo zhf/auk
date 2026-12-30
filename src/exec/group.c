@@ -24,7 +24,7 @@ static uint64_t hash_key(const row_store *s, const cell *row) {
         } else bits = r_real(t) && v.as.real == 0 ? 0 : (uint64_t)v.as.i;
         h = (h ^ bits) * UINT64_C(1099511628211);
     }
-    return teal_hash(h);
+    return auk_hash(h);
 }
 
 static bool same_key(const row_store *s, const cell *row, const record_row *stored) {
@@ -44,13 +44,13 @@ static void drop_states(group_map *m, workspace *w) {
     }
 }
 
-static teal_status resize_groups(group_map *m, row_store *s, size_t cap) {
+static auk_status resize_groups(group_map *m, row_store *s, size_t cap) {
     workspace *w = s->work;
-    if (cap > UINT32_MAX / 2 + 1u) return TEAL_RESOURCE_LIMIT;
+    if (cap > UINT32_MAX / 2 + 1u) return AUK_RESOURCE_LIMIT;
     size_t stride = m->count * sizeof(total) + sizeof(uint64_t) + 2 * sizeof(uint32_t);
-    if (cap > r_available(w) / stride) return TEAL_RESOURCE_LIMIT;
+    if (cap > r_available(w) / stride) return AUK_RESOURCE_LIMIT;
     total *state = r_reserve(w, cap * stride);
-    if (!state) return TEAL_NO_MEMORY;
+    if (!state) return AUK_NO_MEMORY;
     if (m->count && m->state) memcpy(state, m->state, s->n * m->count * sizeof(total));
     uint64_t *hashes = (uint64_t *)(state + cap * m->count);
     if (s->n) memcpy(hashes, m->hashes, s->n * sizeof(*hashes));
@@ -66,10 +66,10 @@ static teal_status resize_groups(group_map *m, row_store *s, size_t cap) {
         while (m->slots[slot]) slot = (slot + 1) & mask;
         m->slots[slot] = (uint32_t)i + 1;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status find_group(group_map *m, row_store *s, const cell *row, const record_row *encoded, uint64_t h,
+static auk_status find_group(group_map *m, row_store *s, const cell *row, const record_row *encoded, uint64_t h,
                               total **dst) {
     if (!m->capacity) TRY(resize_groups(m, s, 16));
     size_t mask = 2 * m->capacity - 1, slot = h & mask;
@@ -78,7 +78,7 @@ static teal_status find_group(group_map *m, row_store *s, const cell *row, const
         if (m->hashes[id] == h &&
             (encoded ? !r_cmp_rows(s, encoded, s->list[id]) : same_key(s, row, s->list[id]))) {
             *dst = m->state + id * m->count;
-            return TEAL_OK;
+            return AUK_OK;
         }
         slot = (slot + 1) & mask;
     }
@@ -92,14 +92,14 @@ static teal_status find_group(group_map *m, row_store *s, const cell *row, const
     m->hashes[s->n - 1] = h;
     m->slots[slot] = (uint32_t)s->n;
     *dst = m->state + (s->n - 1) * m->count;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-teal_status r_group_find(group_map *m, row_store *s, const cell *row, total **dst) {
+auk_status r_group_find(group_map *m, row_store *s, const cell *row, total **dst) {
     return find_group(m, s, row, NULL, hash_key(s, row), dst);
 }
 
-teal_status r_group_merge_row(group_map *m, row_store *s, const record_row *row, uint64_t hash, total **dst) {
+auk_status r_group_merge_row(group_map *m, row_store *s, const record_row *row, uint64_t hash, total **dst) {
     return find_group(m, s, NULL, row, hash, dst);
 }
 
@@ -110,20 +110,20 @@ bool r_mergeable(const ins *n, const ins *code) {
     if (n->op == OP_MIN || n->op == OP_MAX) return !r_span(n->type);
     if (n->op == OP_SUM || n->op == OP_AVG) {
         dtype arg = code[n->a].type;
-        return !r_real(arg) && arg.id != TEAL_HUGEINT && !r_wide_decimal(arg);
+        return !r_real(arg) && arg.id != AUK_HUGEINT && !r_wide_decimal(arg);
     }
     return n->op == OP_COUNT;
 }
 
-teal_status r_merge_total(total *dst, const total *part, const ins *n) {
-    if (!part->count) return TEAL_OK;
-    if (dst->count > INT64_MAX - part->count) return TEAL_OVERFLOW;
+auk_status r_merge_total(total *dst, const total *part, const ins *n) {
+    if (!part->count) return AUK_OK;
+    if (dst->count > INT64_MAX - part->count) return AUK_OVERFLOW;
     if (n->op == OP_MIN || n->op == OP_MAX) {
         if (!dst->count || r_compare(part->best, dst->best, n->type) == (n->op == OP_MIN ? -1 : 1))
             dst->best = part->best;
-    } else if (__builtin_add_overflow(dst->sum, part->sum, &dst->sum)) return TEAL_OVERFLOW;
+    } else if (__builtin_add_overflow(dst->sum, part->sum, &dst->sum)) return AUK_OVERFLOW;
     dst->count += part->count;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* A slot identifies one aggregate in one group. Use offsets, since a
@@ -135,7 +135,7 @@ typedef struct distinct_key {
 
 static distinct_key *distinct_probe(distinct_key *table, size_t cap, size_t owner, int64_t v) {
     uint64_t hash = (uint64_t)v + UINT64_C(0x9e3779b97f4a7c15) * owner;
-    size_t at = teal_hash(hash) & (cap - 1);
+    size_t at = auk_hash(hash) & (cap - 1);
     while (table[at].owner && (table[at].owner != owner || table[at].value != v)) at = (at + 1) & (cap - 1);
     return table + at;
 }
@@ -164,11 +164,11 @@ static void drop_distinct(group_map *m, workspace *w) {
     m->distinct = NULL;
 }
 
-static teal_status resize_distinct(group_map *m, workspace *w, size_t cap, bool packed) {
+static auk_status resize_distinct(group_map *m, workspace *w, size_t cap, bool packed) {
     size_t stride = packed ? sizeof(uint32_t) : sizeof(distinct_key);
-    if (cap < m->size || cap > r_available(w) / stride) return TEAL_RESOURCE_LIMIT;
+    if (cap < m->size || cap > r_available(w) / stride) return AUK_RESOURCE_LIMIT;
     void *table = r_reserve(w, cap * stride);
-    if (!table) return TEAL_NO_MEMORY;
+    if (!table) return AUK_NO_MEMORY;
     if (packed) {
         for (size_t i = 0; i < m->size; i++) {
             uint32_t key = m->packed[i];
@@ -184,7 +184,7 @@ static teal_status resize_distinct(group_map *m, workspace *w, size_t cap, bool 
     if (packed) m->packed = table;
     else m->distinct = table;
     m->size = cap;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* A merge can size its first allocations from completed partitions.
@@ -204,7 +204,7 @@ void r_group_reserve(group_map *m, row_store *s, size_t groups, size_t values) {
     (void)resize_distinct(m, w, cap, true);
 }
 
-teal_status r_count_distinct(group_map *m, workspace *w, total *dst, int64_t value) {
+auk_status r_count_distinct(group_map *m, workspace *w, total *dst, int64_t value) {
     size_t owner = (size_t)(dst - m->state) + 1;
     bool small = !m->distinct && owner <= UINT16_MAX && (uint64_t)value <= UINT16_MAX;
     if (m->used == m->size / 2 || (m->packed && !small)) {
@@ -220,7 +220,7 @@ teal_status r_count_distinct(group_map *m, workspace *w, total *dst, int64_t val
             m->used++;
             dst->count++;
         }
-        return TEAL_OK;
+        return AUK_OK;
     }
     distinct_key *slot = distinct_probe(m->distinct, m->size, owner, value);
     if (!slot->owner) {
@@ -228,7 +228,7 @@ teal_status r_count_distinct(group_map *m, workspace *w, total *dst, int64_t val
         m->used++;
         dst->count++;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* The group merge has assigned final group numbers. Partition each
@@ -333,7 +333,7 @@ bool r_union_packed(group_map *m, size_t groups, workspace *w, const group_map *
 
 /* Merged partitions reuse their private hashes for the new group numbers.
  * Distinct sets must be unioned across partitions before projection. */
-teal_status r_merge_distinct(group_map *m, workspace *w, const group_map *part) {
+auk_status r_merge_distinct(group_map *m, workspace *w, const group_map *part) {
     for (size_t i = 0; i < part->size; i++) {
         distinct_key k = distinct_at(part, i);
         if (k.owner) {
@@ -344,7 +344,7 @@ teal_status r_merge_distinct(group_map *m, workspace *w, const group_map *part) 
             TRY(r_count_distinct(m, w, dst, k.value));
         }
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 void r_group_drop(group_map *m, workspace *w) {

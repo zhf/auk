@@ -144,7 +144,7 @@ def numeric(tmp):
                 check(result.stdout == f"{value},{str(a<b).lower()}\n", (sql,a,b,value,result.stdout))
             else:
                 run(*args, error="Out of Range")
-    raw, packed = tmp/"huge.csv", tmp/"huge.tpack"
+    raw, packed = tmp/"huge.csv", tmp/"huge.aukpack"
     values = [None, 0, 1, -1, 10, -10, hi, lo, 1 << 64, -(1 << 64)] * 5
     raw.write_text("v\n"+"".join("\n" if x is None else f"{x}\n" for x in values))
     run("pack", "--table", f"t={raw}", "--schema", "t=hugeint", "--output", packed)

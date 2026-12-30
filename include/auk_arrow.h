@@ -1,6 +1,6 @@
-#ifndef TEAL_ARROW_H
-#define TEAL_ARROW_H
-#include "teal_catalog.h"
+#ifndef AUK_ARROW_H
+#define AUK_ARROW_H
+#include "auk_catalog.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,7 +38,7 @@ struct ArrowArrayStream {
 #endif
 /* Ownership of output passes to the stream on success. Each returned batch
  * owns its buffers independently of the stream. */
-teal_status teal_output_stream(teal_output *output, size_t batch_rows, struct ArrowArrayStream *stream);
+auk_status auk_output_stream(auk_output *output, size_t batch_rows, struct ArrowArrayStream *stream);
 #ifdef __cplusplus
 }
 #endif

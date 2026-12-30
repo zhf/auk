@@ -5,82 +5,82 @@
 typedef struct {
     const char *path;
     const int64_t *bounds;
-    teal_error *error;
-    teal_file_format format;
-    teal_type type;
+    auk_error *error;
+    auk_file_format format;
+    auk_type type;
 } file_source;
 
-static teal_status read_file(void *source, teal_emit emit, void *state) {
+static auk_status read_file(void *source, auk_emit emit, void *state) {
     file_source *file = source;
-    if (file->format == TEAL_CSV) return teal_scan_csv(file->path, file->type, emit, state, file->error);
-    return teal_scan_parquet(file->path, file->bounds, emit, state, file->error);
+    if (file->format == AUK_CSV) return auk_scan_csv(file->path, file->type, emit, state, file->error);
+    return auk_scan_parquet(file->path, file->bounds, emit, state, file->error);
 }
 
-static teal_status run_file(const char *path, const teal_file_options *options, const char *sql, size_t length,
-                            const int64_t *values, size_t count, teal_rows *out, teal_error *error,
-                            teal_cursor *cursor) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
-    *out = (teal_rows){0};
+static auk_status run_file(const char *path, const auk_file_options *options, const char *sql, size_t length,
+                            const int64_t *values, size_t count, auk_rows *out, auk_error *error,
+                            auk_cursor *cursor) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
+    *out = (auk_rows){0};
     if (!path || !options || !sql || (count && !values) ||
-        (options->format != TEAL_CSV && options->format != TEAL_PARQUET))
-        return TEAL_INVALID;
-    if (options->amount_type < TEAL_BIGINT || options->amount_type > TEAL_TIMESTAMP ||
-        (options->format != TEAL_CSV && options->amount_type != TEAL_BIGINT))
-        return TEAL_INVALID;
-    const teal_table schema = {.amount_type = options->amount_type};
-    teal_statement *s = NULL;
-    teal_status rc = teal_prepare_ex(&schema, options->lookup, options->dialect, sql, length, &s, error);
-    if (rc != TEAL_OK) return rc;
+        (options->format != AUK_CSV && options->format != AUK_PARQUET))
+        return AUK_INVALID;
+    if (options->amount_type < AUK_BIGINT || options->amount_type > AUK_TIMESTAMP ||
+        (options->format != AUK_CSV && options->amount_type != AUK_BIGINT))
+        return AUK_INVALID;
+    const auk_table schema = {.amount_type = options->amount_type};
+    auk_statement *s = NULL;
+    auk_status rc = auk_prepare_ex(&schema, options->lookup, options->dialect, sql, length, &s, error);
+    if (rc != AUK_OK) return rc;
     file_source file = {.path = path, .format = options->format, .error = error, .type = options->amount_type};
     if (options->parquet_pushdown) {
-        if (options->format != TEAL_PARQUET || options->lookup || !s->filtered) {
+        if (options->format != AUK_PARQUET || options->lookup || !s->filtered) {
             if (error) error->message = "pushdown requires a single Parquet input with an event_id range";
-            rc = TEAL_INVALID;
+            rc = AUK_INVALID;
         } else {
             file.bounds = count >= 2 ? values : s->bounds;
         }
     }
-    if (rc == TEAL_OK)
-        rc = teal_execute_source(s, values, count, options->prune, options->max_bytes, read_file, &file, out,
+    if (rc == AUK_OK)
+        rc = auk_execute_source(s, values, count, options->prune, options->max_bytes, read_file, &file, out,
                                  cursor);
-    teal_release(s);
+    auk_release(s);
     return rc;
 }
 
-teal_status teal_query_file(const char *path, const teal_file_options *options, const char *sql, size_t length,
-                            const int64_t *values, size_t count, teal_rows *out, teal_error *error) {
+auk_status auk_query_file(const char *path, const auk_file_options *options, const char *sql, size_t length,
+                            const int64_t *values, size_t count, auk_rows *out, auk_error *error) {
     return run_file(path, options, sql, length, values, count, out, error, NULL);
 }
 
-teal_status teal_query_file_cursor(const char *path, const teal_file_options *options, const char *sql,
-                                   size_t length, const int64_t *values, size_t count, teal_cursor **out,
-                                   teal_error *error) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+auk_status auk_query_file_cursor(const char *path, const auk_file_options *options, const char *sql,
+                                   size_t length, const int64_t *values, size_t count, auk_cursor **out,
+                                   auk_error *error) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    teal_cursor *c = teal_cursor_create();
-    if (!c) return TEAL_NO_MEMORY;
-    teal_status rc = run_file(path, options, sql, length, values, count, &c->result, error, c);
-    if (rc == TEAL_OK) *out = c;
-    else teal_cursor_close(c);
+    auk_cursor *c = auk_cursor_create();
+    if (!c) return AUK_NO_MEMORY;
+    auk_status rc = run_file(path, options, sql, length, values, count, &c->result, error, c);
+    if (rc == AUK_OK) *out = c;
+    else auk_cursor_close(c);
     return rc;
 }
 
-teal_status teal_disk_lookup_open(const char *path, teal_file_format format, teal_type type,
-                                  teal_disk_lookup **out, teal_error *error) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+auk_status auk_disk_lookup_open(const char *path, auk_file_format format, auk_type type,
+                                  auk_disk_lookup **out, auk_error *error) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    if (!path || type < TEAL_BIGINT || type > TEAL_TIMESTAMP || (format != TEAL_CSV && format != TEAL_PARQUET) ||
-        (format == TEAL_PARQUET && type != TEAL_BIGINT))
-        return TEAL_INVALID;
-    teal_disk_lookup *d = NULL;
-    teal_status rc = teal_disk_begin(type, &d);
+    if (!path || type < AUK_BIGINT || type > AUK_TIMESTAMP || (format != AUK_CSV && format != AUK_PARQUET) ||
+        (format == AUK_PARQUET && type != AUK_BIGINT))
+        return AUK_INVALID;
+    auk_disk_lookup *d = NULL;
+    auk_status rc = auk_disk_begin(type, &d);
     file_source file = {.path = path, .format = format, .type = type, .error = error};
-    if (rc == TEAL_OK) rc = read_file(&file, teal_disk_add, d);
-    if (rc == TEAL_OK) rc = teal_disk_finish(d);
-    if (rc == TEAL_OK) *out = d;
-    else teal_disk_lookup_destroy(d);
+    if (rc == AUK_OK) rc = read_file(&file, auk_disk_add, d);
+    if (rc == AUK_OK) rc = auk_disk_finish(d);
+    if (rc == AUK_OK) *out = d;
+    else auk_disk_lookup_destroy(d);
     return rc;
 }

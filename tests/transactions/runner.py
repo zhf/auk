@@ -277,7 +277,7 @@ def worker(provider):
         for name, cases in scripts().items():
             path = None
             if cases[0][1].kind == "load":
-                path = (d + "/catalog.tdb").encode()
+                path = (d + "/catalog.aukdb").encode()
             out[name] = replay(lib, cases, path, provider == "reference")
         out["binding-example"] = clients(lib)
         print(json.dumps(out))
@@ -310,20 +310,20 @@ def main(provider):
             subprocess.check_output([sys.executable, "-B", __file__, "--worker", name], timeout=120)
         )
 
-    ref, teal = run("reference"), run(provider)
-    if ref["binding-example"] != teal["binding-example"]:
+    ref, auk = run("reference"), run(provider)
+    if ref["binding-example"] != auk["binding-example"]:
         raise AssertionError("binding-example result metadata differs")
     failures = 0
     passed = len(ref["binding-example"])
     for name, cases in scripts().items():
         cases = [rec for _, rec in cases if rec.kind != "load"]
-        if len(ref[name]) != len(cases) or len(teal[name]) != len(cases):
+        if len(ref[name]) != len(cases) or len(auk[name]) != len(cases):
             raise AssertionError(f"incomplete script {name}")
-        for rec, want, got in zip(cases, ref[name], teal[name]):
+        for rec, want, got in zip(cases, ref[name], auk[name]):
             if not compare(want, got):
                 failures += 1
                 print(
-                    f"{name}:{rec.line} {rec.sql}\n  DuckDB {str(want)[:240]}\n  Teal   {str(got)[:240]}"
+                    f"{name}:{rec.line} {rec.sql}\n  DuckDB {str(want)[:240]}\n  Auk   {str(got)[:240]}"
                 )
                 break
             passed += 1

@@ -138,7 +138,7 @@ extern "C" int run_baseline(int samples, int trials) {
     duckdb_close(&db);
     return 0;
 }
-#ifndef TEAL_REFERENCE_LIBRARY
+#ifndef AUK_REFERENCE_LIBRARY
 int main(int argc,char**argv) {
     return run_baseline(argc>1 ? stoi(argv[1]) : 200, argc>2 ? stoi(argv[2]) : 3);
 }

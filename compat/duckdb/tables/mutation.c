@@ -11,15 +11,15 @@ typedef struct {
 
 /* UPDATE FROM reports every matching pair, but a single physical target
  * is stored once. DELETE USING reports a target only on its first match. */
-static teal_status apply(mutation *m, const cell *old, const cell *values, bool first) {
+static auk_status apply(mutation *m, const cell *old, const cell *values, bool first) {
     dc_statement *s = m->stmt;
-    cell row[TEAL_FIELDS];
-    char scratch[TEAL_FIELDS][R_SCRATCH];
-    if (m->count == INT64_MAX) return TEAL_RESOURCE_LIMIT;
+    cell row[AUK_FIELDS];
+    char scratch[AUK_FIELDS][R_SCRATCH];
+    if (m->count == INT64_MAX) return AUK_RESOURCE_LIMIT;
     ++m->count;
     const cell *returned = old;
     if (s->kind == DUCKDB_STATEMENT_TYPE_UPDATE) {
-        const teal_schema *schema = dc_output_schema(s->program);
+        const auk_schema *schema = dc_output_schema(s->program);
         memcpy(row, old, s->schema.count * sizeof(*row));
         for (unsigned i = 0; i < s->width; ++i) {
             unsigned target = s->columns[i], expr = s->expression[i];
@@ -31,16 +31,16 @@ static teal_status apply(mutation *m, const cell *old, const cell *values, bool 
     }
     if (m->returning) {
         bool matched;
-        cell result[TEAL_FIELDS];
+        cell result[AUK_FIELDS];
         TRY(r_project_row(m->returning, returned, NULL, &matched, result));
         TRY(dc_return_row(m->out, result));
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status mutate(void *ctx, const cell *old) {
+static auk_status mutate(void *ctx, const cell *old) {
     mutation *m = ctx;
-    cell values[TEAL_FIELDS], joined[TEAL_FIELDS];
+    cell values[AUK_FIELDS], joined[AUK_FIELDS];
     bool matched, seen = false;
     if (!m->other) {
         TRY(r_project_row(m->match, old, NULL, &matched, values));
@@ -53,19 +53,19 @@ static teal_status mutate(void *ctx, const cell *old) {
                 TRY(r_project_row(m->match, old, joined, &matched, values));
                 if (matched) {
                     TRY(apply(m, old, values, !seen));
-                    if (m->stmt->kind == DUCKDB_STATEMENT_TYPE_DELETE) return TEAL_OK;
+                    if (m->stmt->kind == DUCKDB_STATEMENT_TYPE_DELETE) return AUK_OK;
                     seen = true;
                 }
             }
         }
     }
-    return seen ? TEAL_OK : dc_append(m->next, &(dc_dictionary){0}, old);
+    return seen ? AUK_OK : dc_append(m->next, &(dc_dictionary){0}, old);
 }
 
-teal_status dc_modify_rows(dc_statement *s, duckdb_result *out, teal_error *e) {
-    teal_catalog *catalog = dc_view(s->session);
+auk_status dc_modify_rows(dc_statement *s, duckdb_result *out, auk_error *e) {
+    auk_catalog *catalog = dc_view(s->session);
     source *target = r_find(catalog, s->target);
-    if (!target || !target->store || !r_equal_schema(&target->spec.schema, &s->schema)) return TEAL_INCOMPATIBLE;
+    if (!target || !target->store || !r_equal_schema(&target->spec.schema, &s->schema)) return AUK_INCOMPATIBLE;
     cell args[R_PARAMS];
     for (int i = 0; i < s->slots; ++i) args[i] = s->param[s->map[i]].value;
     workspace work = {.max = s->db->options.max_bytes};
@@ -73,12 +73,12 @@ teal_status dc_modify_rows(dc_statement *s, duckdb_result *out, teal_error *e) {
     const stage *step = &s->program->steps[s->program->stages - 1];
     if (step->right) {
         source *other = r_find(catalog, s->program->refs[step->right - 1].name);
-        if (!other || !other->store) return TEAL_INCOMPATIBLE;
+        if (!other || !other->store) return AUK_INCOMPATIBLE;
         m.other = other->store;
     }
     m.next = dc_empty_like(target->store);
-    if (!m.next) return TEAL_NO_MEMORY;
-    teal_status rc = r_projection_open(catalog, s->program, args, &work, e, &m.match);
+    if (!m.next) return AUK_NO_MEMORY;
+    auk_status rc = r_projection_open(catalog, s->program, args, &work, e, &m.match);
     if (!rc && s->returning)
         rc = r_projection_open(catalog, s->returning, args + s->program->params, &work, e, &m.returning);
     if (!rc && m.returning) rc = dc_return_start(out, s);

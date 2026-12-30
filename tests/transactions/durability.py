@@ -1,4 +1,4 @@
-"""Crash and I/O boundaries for TDB v1. Only the fault driver can inject failures."""
+"""Crash and I/O boundaries for AUKDB v1. Only the fault driver can inject failures."""
 
 from pathlib import Path
 import shutil
@@ -28,7 +28,7 @@ def reset():
 
 with tempfile.TemporaryDirectory() as name:
     root = Path(name)
-    path, seed = root / "data.tdb", root / "seed.tdb"
+    path, seed = root / "data.aukdb", root / "seed.aukdb"
     run("init")
     assert run("verify") == "0"
     shutil.copytree(path, seed)
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as name:
     assert run("verify") == "1"
     reset()
     run("transfer")
-    assert len(list(path.glob("*.tseg"))) == 2
+    assert len(list(path.glob("*.aukseg"))) == 2
     run("append")
     run("messages")
     reset()
@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory() as name:
         assert run("inspect") == "0"
     manifest.write_bytes(saved)
     assert run("verify") == "0"
-    data = max(path.glob("*.tseg"), key=lambda f: f.stat().st_size)
+    data = max(path.glob("*.aukseg"), key=lambda f: f.stat().st_size)
     raw = data.read_bytes()
     for i in (0, 8, 30, 65536, len(raw) - 1):
         damaged = bytearray(raw)
@@ -91,4 +91,4 @@ with tempfile.TemporaryDirectory() as name:
         run("bad")
     data.write_bytes(raw)
     assert run("verify") == "0"
-print(f"TDB recovery passed {calls} process checks")
+print(f"AUKDB recovery passed {calls} process checks")

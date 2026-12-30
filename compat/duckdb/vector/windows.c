@@ -15,7 +15,7 @@ typedef struct {
     uint32_t *deque;
 } pass;
 
-static bool equivalent(const teal_program *p, const window_spec *a, const window_spec *b) {
+static bool equivalent(const auk_program *p, const window_spec *a, const window_spec *b) {
     if (!a || a->keys != b->keys) return false;
     for (unsigned i = 0; i < a->keys; i++)
         if (a->flags[i] != b->flags[i] || !r_same_expr(p, a->roots[i], b->roots[i])) return false;
@@ -31,7 +31,7 @@ static bool equal_keys(const pass *v, size_t a, size_t b, unsigned from, unsigne
         if (o->nulls[at + x]) continue;
         int64_t left = o->data[at + x], right = o->data[at + y];
         if (left != right &&
-            (o->q->program->code[o->roots[j]].type.id != TEAL_DOUBLE || dc_real(left) != dc_real(right)))
+            (o->q->program->code[o->roots[j]].type.id != AUK_DOUBLE || dc_real(left) != dc_real(right)))
             return false;
     }
     return true;
@@ -40,7 +40,7 @@ static bool equal_keys(const pass *v, size_t a, size_t b, unsigned from, unsigne
 static int compare_value(const pass *v, int64_t a, int64_t b) {
     const dc_dictionary *dict = v->order->dict[v->col];
     if (dict) return r_compare(dc_text(dict, (uint32_t)a), dc_text(dict, (uint32_t)b), v->arg);
-    if (v->arg.id == TEAL_DOUBLE) return (dc_real(a) > dc_real(b)) - (dc_real(a) < dc_real(b));
+    if (v->arg.id == AUK_DOUBLE) return (dc_real(a) > dc_real(b)) - (dc_real(a) < dc_real(b));
     return (a > b) - (a < b);
 }
 
@@ -53,7 +53,7 @@ static bool partition(pass *v, size_t first, size_t end) {
     const uint32_t *row = o->rows;
     const int64_t *data = o->data + v->col * o->capacity;
     const uint8_t *nulls = o->nulls + v->col * o->capacity;
-    bool real = v->arg.id == TEAL_DOUBLE;
+    bool real = v->arg.id == AUK_DOUBLE;
     bool extrema = fn == OP_MIN || fn == OP_MAX;
     int64_t count = 0;
     __int128 sum = 0;
@@ -115,12 +115,12 @@ static bool partition(pass *v, size_t first, size_t end) {
         if (fn == OP_COUNT) v->output[dst] = count;
         else if (!count) v->missing[dst] = 1;
         else if (extrema) v->output[dst] = data[row[v->deque[head]]];
-        else if (v->node->type.id == TEAL_DOUBLE) {
+        else if (v->node->type.id == AUK_DOUBLE) {
             double x = real ? floating : (double)sum / r_power(v->arg.scale);
             if (fn == OP_AVG) x /= count;
             if (!isfinite(x)) return false;
             v->output[dst] = dc_bits(x);
-        } else if (v->node->type.id == TEAL_HUGEINT) {
+        } else if (v->node->type.id == AUK_HUGEINT) {
             duckdb_hugeint x = dc_pack(sum);
             v->output[dst] = (int64_t)x.lower;
             o->upper[v->col][dst] = x.upper;
@@ -137,7 +137,7 @@ static bool partition(pass *v, size_t first, size_t end) {
 static bool run_pass(pass *v, const window_spec *previous) {
     dc_order *o = v->order;
     workspace *work = o->q->work;
-    const teal_program *p = o->q->program;
+    const auk_program *p = o->q->program;
     const window_spec *w = v->spec;
     if (!equivalent(p, previous, w)) {
         sort_key keys[R_KEYS];
@@ -147,9 +147,9 @@ static bool run_pass(pass *v, const window_spec *previous) {
         if (!dc_permute(o, keys, w->keys, true)) return false;
     }
     unsigned fn = (unsigned)v->node->val;
-    if (v->arg.id == TEAL_DOUBLE && w->frame == FRAME_BOUNDED && (fn == OP_AVG || fn == OP_SUM))
+    if (v->arg.id == AUK_DOUBLE && w->frame == FRAME_BOUNDED && (fn == OP_AVG || fn == OP_SUM))
         return false; /* Subtraction would change floating-point evaluation order. */
-    if (v->node->type.id == TEAL_HUGEINT) {
+    if (v->node->type.id == AUK_HUGEINT) {
         o->upper[v->col] = r_reserve(work, (o->count + DC_LANES) * sizeof(int64_t));
         if (!o->upper[v->col]) return false;
     }
@@ -167,15 +167,15 @@ static bool run_pass(pass *v, const window_spec *previous) {
     size_t at = v->col * o->capacity;
     memcpy(o->data + at, v->output, o->count * sizeof(int64_t));
     memcpy(o->nulls + at, v->missing, o->count);
-    if (v->node->type.id != TEAL_TEXT) o->dict[v->col] = NULL;
+    if (v->node->type.id != AUK_TEXT) o->dict[v->col] = NULL;
     return true;
 }
 
 bool dc_windows(dc_order *o) {
     const stage *s = o->q->step;
-    const teal_program *p = o->q->program;
+    const auk_program *p = o->q->program;
     for (unsigned i = 0; i < s->norder; i++)
-        if (p->code[o->roots[s->order[i].index]].type.id == TEAL_HUGEINT)
+        if (p->code[o->roots[s->order[i].index]].type.id == AUK_HUGEINT)
             return false; /* the radix keys are 64 bits */
     size_t bytes = o->count * (sizeof(int64_t) + 1);
     pass v = {.order = o, .key = s->schema.count + s->hidden};

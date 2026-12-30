@@ -6,15 +6,15 @@
 
 /* The pack and the sorter share a checked, pointer-free record. */
 _Static_assert(sizeof(cell) == 16 && sizeof(record_row) == 16, "unsupported slot layout");
-teal_status r_encode(const cell *v, const dtype *types, int n, uint64_t serial, record_row **out) {
+auk_status r_encode(const cell *v, const dtype *types, int n, uint64_t serial, record_row **out) {
     size_t size = sizeof(record_row) + (size_t)n * sizeof(cell);
     for (int i = 0; i < n; i++)
         if (!v[i].is_null && r_span(types[i])) {
-            if (v[i].length > TEAL_MAX_TEXT) return TEAL_RESOURCE_LIMIT;
+            if (v[i].length > AUK_MAX_TEXT) return AUK_RESOURCE_LIMIT;
             size += v[i].length;
         }
     record_row *r = malloc(size);
-    if (!r) return TEAL_NO_MEMORY;
+    if (!r) return AUK_NO_MEMORY;
     r->size = (uint32_t)size;
     r->serial = serial;
     size_t pos = sizeof(*r) + n * sizeof(cell);
@@ -31,29 +31,29 @@ teal_status r_encode(const cell *v, const dtype *types, int n, uint64_t serial, 
     }
     r->crc = 0;
     *out = r;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status r_decode(const record_row *r, const dtype *types, int n, cell *v) {
+auk_status r_decode(const record_row *r, const dtype *types, int n, cell *v) {
     size_t pos = sizeof(*r) + n * sizeof(cell);
-    if (pos > r->size) return TEAL_CORRUPT;
+    if (pos > r->size) return AUK_CORRUPT;
     for (int i = 0; i < n; i++) {
         cell x = r->v[i];
         if (x.is_null) {
-            if (x.as.i || x.length || x.is_null != 1) return TEAL_CORRUPT;
+            if (x.as.i || x.length || x.is_null != 1) return AUK_CORRUPT;
         } else if (r_span(types[i])) {
-            if (x.as.i != (int64_t)pos || x.length > r->size - pos) return TEAL_CORRUPT;
+            if (x.as.i != (int64_t)pos || x.length > r->size - pos) return AUK_CORRUPT;
             pos += x.length;
-        } else if (x.length) return TEAL_CORRUPT;
+        } else if (x.length) return AUK_CORRUPT;
         v[i] = r_cell_at(r, i, types[i]);
-        if (r_valid_span(types[i], v[i])) return TEAL_CORRUPT;
+        if (r_valid_span(types[i], v[i])) return AUK_CORRUPT;
     }
-    return pos == r->size ? TEAL_OK : TEAL_CORRUPT;
+    return pos == r->size ? AUK_OK : AUK_CORRUPT;
 }
-static teal_status fetch(int fd, uint64_t *offset, void *data, size_t n) {
-    if (*offset > INT64_MAX - n) return TEAL_CORRUPT;
-    TRY(teal_read_at(fd, *offset, data, n));
+static auk_status fetch(int fd, uint64_t *offset, void *data, size_t n) {
+    if (*offset > INT64_MAX - n) return AUK_CORRUPT;
+    TRY(auk_read_at(fd, *offset, data, n));
     *offset += n;
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* Each input run owns a small read window. Adjacent runs may share a
  * file descriptor, so no reader mutates the descriptor position. */
@@ -62,12 +62,12 @@ typedef struct read_window {
     uint64_t left;
     uint8_t bytes[8192];
 } read_window;
-static teal_status read_part(FILE *stream, int fd, uint64_t *offset, read_window *w, void *dst, size_t bytes) {
-    if (stream) return fread(dst, 1, bytes, stream) == bytes ? TEAL_OK : TEAL_CORRUPT;
+static auk_status read_part(FILE *stream, int fd, uint64_t *offset, read_window *w, void *dst, size_t bytes) {
+    if (stream) return fread(dst, 1, bytes, stream) == bytes ? AUK_OK : AUK_CORRUPT;
     if (!w) return fetch(fd, offset, dst, bytes);
     while (bytes) {
         if (w->start == w->end) {
-            if (!w->left) return TEAL_CORRUPT;
+            if (!w->left) return AUK_CORRUPT;
             size_t size = w->left < sizeof(w->bytes) ? (size_t)w->left : sizeof(w->bytes);
             /* Keep the caller's offset at the logical cursor. A bounded
              * window may clone this position without copying the buffer. */
@@ -85,30 +85,30 @@ static teal_status read_part(FILE *stream, int fd, uint64_t *offset, read_window
         *offset += n;
         bytes -= n;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status read_record(FILE *stream, int fd, uint64_t *offset, read_window *w, record_row **out) {
+static auk_status read_record(FILE *stream, int fd, uint64_t *offset, read_window *w, record_row **out) {
     uint32_t header[2];
     TRY(read_part(stream, fd, offset, w, header, sizeof(header)));
     if (header[0] < sizeof(record_row) ||
-        header[0] > sizeof(record_row) + R_WIDTH * (TEAL_MAX_TEXT + sizeof(cell)))
-        return TEAL_CORRUPT;
+        header[0] > sizeof(record_row) + R_WIDTH * (AUK_MAX_TEXT + sizeof(cell)))
+        return AUK_CORRUPT;
     record_row *r = malloc(header[0]);
-    if (!r) return TEAL_NO_MEMORY;
+    if (!r) return AUK_NO_MEMORY;
     memcpy(r, header, sizeof(header));
     size_t bytes = r->size - 8;
     uint8_t *body = (uint8_t *)r + 8;
-    teal_status rc = read_part(stream, fd, offset, w, body, bytes);
-    if (!rc && r->crc != teal_crc32((const uint8_t *)r + 8, r->size - 8)) rc = TEAL_CORRUPT;
+    auk_status rc = read_part(stream, fd, offset, w, body, bytes);
+    if (!rc && r->crc != auk_crc32((const uint8_t *)r + 8, r->size - 8)) rc = AUK_CORRUPT;
     if (rc) free(r);
     else *out = r;
     return rc;
 }
-teal_status r_read(int fd, uint64_t *offset, record_row **out) { return read_record(NULL, fd, offset, NULL, out); }
-teal_status r_sequential(FILE *f, record_row **out) { return read_record(f, -1, NULL, NULL, out); }
-teal_status r_write(FILE *f, record_row *r) {
-    r->crc = teal_crc32((const uint8_t *)r + 8, r->size - 8);
-    return fwrite(r, 1, r->size, f) == r->size ? TEAL_OK : TEAL_SPILL_IO;
+auk_status r_read(int fd, uint64_t *offset, record_row **out) { return read_record(NULL, fd, offset, NULL, out); }
+auk_status r_sequential(FILE *f, record_row **out) { return read_record(f, -1, NULL, NULL, out); }
+auk_status r_write(FILE *f, record_row *r) {
+    r->crc = auk_crc32((const uint8_t *)r + 8, r->size - 8);
+    return fwrite(r, 1, r->size, f) == r->size ? AUK_OK : AUK_SPILL_IO;
 }
 /* All scratch reads and writes use explicit offsets. Keep a private
  * buffer only while building a run. Seal before any reader can see it. */
@@ -116,7 +116,7 @@ enum { WRITE_WINDOW = 8192 };
 spool *r_temp(void) {
     spool *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
-    f->fd = teal_temp_file();
+    f->fd = auk_temp_file();
     if (f->fd < 0) {
         free(f);
         return NULL;
@@ -129,34 +129,34 @@ void r_drop(spool *f) {
     free(f->bytes);
     free(f);
 }
-static teal_status drain(spool *f) {
-    if (!f->buffered) return TEAL_OK;
-    if (teal_write_at(f->fd, f->length - f->buffered, f->bytes, f->buffered)) return TEAL_SPILL_IO;
+static auk_status drain(spool *f) {
+    if (!f->buffered) return AUK_OK;
+    if (auk_write_at(f->fd, f->length - f->buffered, f->bytes, f->buffered)) return AUK_SPILL_IO;
     f->buffered = 0;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status r_seal(spool *f) {
+auk_status r_seal(spool *f) {
     TRY(drain(f));
     free(f->bytes);
     f->bytes = NULL;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status append_bytes(spool *f, const void *data, size_t n) {
-    if (n > INT64_MAX - f->length) return TEAL_RESOURCE_LIMIT;
+static auk_status append_bytes(spool *f, const void *data, size_t n) {
+    if (n > INT64_MAX - f->length) return AUK_RESOURCE_LIMIT;
     if (n > WRITE_WINDOW - f->buffered) TRY(drain(f));
     if (n >= WRITE_WINDOW) {
-        if (teal_write_at(f->fd, f->length, data, n)) return TEAL_SPILL_IO;
+        if (auk_write_at(f->fd, f->length, data, n)) return AUK_SPILL_IO;
     } else {
         if (!f->bytes) f->bytes = malloc(WRITE_WINDOW);
-        if (!f->bytes) return TEAL_NO_MEMORY;
+        if (!f->bytes) return AUK_NO_MEMORY;
         memcpy(f->bytes + f->buffered, data, n);
         f->buffered += n;
     }
     f->length += n;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status r_spool_record(spool *f, record_row *r) {
-    r->crc = teal_crc32((const uint8_t *)r + 8, r->size - 8);
+auk_status r_spool_record(spool *f, record_row *r) {
+    r->crc = auk_crc32((const uint8_t *)r + 8, r->size - 8);
     return append_bytes(f, r, r->size);
 }
 int r_cmp_rows(const row_store *s, const record_row *a, const record_row *b) {
@@ -176,7 +176,7 @@ static bool less(const row_store *s, const record_row *a, const record_row *b) {
     if (s->ties) return r_cmp_rows(s->ties, s->ties->list[a->serial], s->ties->list[b->serial]) < 0;
     return a->serial < b->serial;
 }
-TEAL_HEAP(row_store *, record_row *, less)
+AUK_HEAP(row_store *, record_row *, less)
 
 /* A second pointer vector is budgeted as the run grows. Fixed-width
  * columns are processed one at a time, least significant sort key first.
@@ -294,7 +294,7 @@ static int rank_compare(const void *left, const void *right) {
 }
 static size_t rank_slot(cell v, dtype type) {
     uint64_t h = (uint64_t)v.as.i;
-    if (type.id == TEAL_TEXT) {
+    if (type.id == AUK_TEXT) {
         h = v.length;
         for (unsigned i = 0; i < v.length; i++) h = (h ^ (unsigned char)v.as.text[i]) * UINT64_C(1099511628211);
     }
@@ -318,7 +318,7 @@ static bool count_keys(row_store *s) {
     for (int j = s->keys - 1; j >= 0; j--) {
         sort_key key = s->key[j];
         dtype type = s->types[key.index];
-        if (type.id == TEAL_HUGEINT || r_wide_decimal(type) || r_real(type)) goto fallback;
+        if (type.id == AUK_HUGEINT || r_wide_decimal(type) || r_real(type)) goto fallback;
         uint16_t slots[2 * RANKS] = {0};
         unsigned count = 0;
         size_t missing = 0;
@@ -332,7 +332,7 @@ static bool count_keys(row_store *s) {
             size_t pos = rank_slot(v, type);
             while (slots[pos]) {
                 cell u = ranks[slots[pos] - 1].value;
-                if (type.id == TEAL_TEXT ? !r_compare(u, v, type) : u.as.i == v.as.i) break;
+                if (type.id == AUK_TEXT ? !r_compare(u, v, type) : u.as.i == v.as.i) break;
                 pos = (pos + 1) & (2 * RANKS - 1);
             }
             if (!slots[pos]) {
@@ -392,11 +392,11 @@ void r_clean(row_store *s) {
 typedef struct {
     uint64_t n, bytes;
 } run;
-teal_status r_flush(row_store *s) {
-    if (!s->n) return TEAL_OK;
-    if (!s->work->spill) return TEAL_RESOURCE_LIMIT;
+auk_status r_flush(row_store *s) {
+    if (!s->n) return AUK_OK;
+    if (!s->work->spill) return AUK_RESOURCE_LIMIT;
     if (!s->file) s->file = r_temp();
-    if (!s->file) return TEAL_SPILL_IO;
+    if (!s->file) return AUK_SPILL_IO;
     sort(s);
     run h = {.n = s->n};
     for (size_t i = 0; i < s->n; i++) h.bytes += s->list[i]->size;
@@ -406,7 +406,7 @@ teal_status r_flush(row_store *s) {
     s->work->stats.runs++;
     s->runs++;
     clear(s);
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* The root of the bounded heap is the worst surviving row. Equal keys
  * keep the earlier row, including NULL ties and hidden ORDER BY fields. */
@@ -425,7 +425,7 @@ bool r_top_candidate(const row_store *s, const cell *v, unsigned keys) {
     return s->ties && r_cmp_rows(s->ties, s->ties->list[s->sequence], s->ties->list[worst->serial]) < 0;
 }
 
-static teal_status store_record(row_store *s, record_row *r) {
+static auk_status store_record(row_store *s, record_row *r) {
     workspace *w = s->work;
     if (!s->n) {
         s->radix = s->keys && w->spill && w->max >= 16384;
@@ -434,10 +434,10 @@ static teal_status store_record(row_store *s, record_row *r) {
     }
     size_t growth = s->capacity == s->n ? (s->n ? s->n : 1) : 0;
     if (r->size > r_available(w) || growth > (r_available(w) - r->size) / slot_bytes(s)) {
-        teal_status rc = r_flush(s);
+        auk_status rc = r_flush(s);
         if (rc || r->size + sizeof(*s->list) > r_available(w)) {
             free(r);
-            return rc ? rc : TEAL_RESOURCE_LIMIT;
+            return rc ? rc : AUK_RESOURCE_LIMIT;
         }
         if (r->size + slot_bytes(s) > r_available(w)) s->radix = false;
         growth = 1;
@@ -447,7 +447,7 @@ static teal_status store_record(row_store *s, record_row *r) {
         record_row **p = realloc(s->list, n * slot_bytes(s));
         if (!p) {
             free(r);
-            return TEAL_NO_MEMORY;
+            return AUK_NO_MEMORY;
         }
         s->capacity = n;
         s->list = p;
@@ -460,38 +460,38 @@ static teal_status store_record(row_store *s, record_row *r) {
         heap_build(s, s->list, s->n);
         s->sequence = s->count;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status r_store_add(row_store *s, const cell *v) {
+auk_status r_store_add(row_store *s, const cell *v) {
     workspace *w = s->work;
-    if (s->count == UINT64_MAX) return TEAL_OVERFLOW;
+    if (s->count == UINT64_MAX) return AUK_OVERFLOW;
     record_row *r = NULL;
     if (s->top && s->n == s->top) {
-        if (s->sequence == UINT64_MAX) return TEAL_OVERFLOW;
+        if (s->sequence == UINT64_MAX) return AUK_OVERFLOW;
         if (!r_top_candidate(s, v, (unsigned)s->keys)) {
             s->sequence++;
-            return TEAL_OK;
+            return AUK_OK;
         }
         TRY(r_encode(v, s->types, s->width, s->sequence++, &r));
         record_row *old = s->list[0];
         if (r->size > r_available(w) + old->size) {
             free(r);
-            return TEAL_RESOURCE_LIMIT;
+            return AUK_RESOURCE_LIMIT;
         }
         w->used = w->used - old->size + r->size;
         r_peak(w, 0);
         free(old);
         s->list[0] = r;
         heap_sift(s, s->list, s->n, 0);
-        return TEAL_OK;
+        return AUK_OK;
     }
     TRY(r_encode(v, s->types, s->width, s->count, &r));
     return store_record(s, r);
 }
 
-teal_status r_store_copy(row_store *s, const record_row *row) {
+auk_status r_store_copy(row_store *s, const record_row *row) {
     record_row *copy = malloc(row->size);
-    if (!copy) return TEAL_NO_MEMORY;
+    if (!copy) return AUK_NO_MEMORY;
     memcpy(copy, row, row->size);
     copy->serial = s->count;
     return store_record(s, copy);
@@ -503,10 +503,10 @@ typedef struct {
     record_row *head;
     read_window window;
 } side;
-static teal_status take(int fd, side *p) {
+static auk_status take(int fd, side *p) {
     free(p->head);
     p->head = NULL;
-    if (!p->h.n) return TEAL_OK;
+    if (!p->h.n) return AUK_OK;
     p->h.n--;
     return read_record(NULL, fd, &p->pos, &p->window, &p->head);
 }
@@ -526,7 +526,7 @@ static void sink_head(row_store *s, side **heap, size_t n, size_t i) {
 
 /* One buffered reader per run. Reuse the already verified record checksum
  * when copying an unchanged row. An output pass never edits its inputs. */
-static teal_status merge_group(row_store *s, spool *out, uint64_t *offset, size_t count, side *inputs) {
+static auk_status merge_group(row_store *s, spool *out, uint64_t *offset, size_t count, side *inputs) {
     int fd = s->file->fd;
     side *heap[FAN_IN];
     run combined = {0};
@@ -535,7 +535,7 @@ static teal_status merge_group(row_store *s, spool *out, uint64_t *offset, size_
         TRY(fetch(fd, offset, &p->h, sizeof(run)));
         if (!p->h.n || p->h.n > p->h.bytes / sizeof(record_row) || *offset > s->file->length ||
             p->h.bytes > s->file->length - *offset)
-            return TEAL_CORRUPT;
+            return AUK_CORRUPT;
         p->pos = *offset;
         *offset += p->h.bytes;
         p->window = (read_window){.left = p->h.bytes};
@@ -554,42 +554,42 @@ static teal_status merge_group(row_store *s, spool *out, uint64_t *offset, size_
         TRY(append_bytes(out, p->head, p->head->size));
         TRY(take(fd, p));
         if (!p->head) {
-            if (p->window.left || p->window.start != p->window.end) return TEAL_CORRUPT;
+            if (p->window.left || p->window.start != p->window.end) return AUK_CORRUPT;
             heap[0] = heap[--n];
         }
         if (n) sink_head(s, heap, n, 0);
     }
     s->work->stats.written += sizeof(run) + combined.bytes;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status merge_pass(row_store *s, spool *out) {
+static auk_status merge_pass(row_store *s, spool *out) {
     uint64_t pos = 0;
     size_t width = s->runs < FAN_IN ? (size_t)s->runs : FAN_IN;
     side *inputs = calloc(width, sizeof(side));
-    if (!inputs) return TEAL_NO_MEMORY;
-    teal_status rc = TEAL_OK;
+    if (!inputs) return AUK_NO_MEMORY;
+    auk_status rc = AUK_OK;
     for (uint64_t k = 0; k < s->runs && !rc; k += width) {
         size_t n = s->runs - k < width ? (size_t)(s->runs - k) : width;
         rc = merge_group(s, out, &pos, n, inputs);
     }
     for (size_t i = 0; i < width; i++) free(inputs[i].head);
     free(inputs);
-    if (!rc && pos != s->file->length) rc = TEAL_CORRUPT;
+    if (!rc && pos != s->file->length) rc = AUK_CORRUPT;
     return rc ? rc : r_seal(out);
 }
-teal_status r_finish(row_store *s) {
+auk_status r_finish(row_store *s) {
     if (!s->file) {
         sort(s);
         s->ties = NULL;
-        return TEAL_OK;
+        return AUK_OK;
     }
     TRY(r_flush(s));
     TRY(r_seal(s->file));
     while (s->keys && s->runs > 1) {
         spool *out = r_temp();
-        if (!out) return TEAL_SPILL_IO;
-        teal_status rc = merge_pass(s, out);
+        if (!out) return AUK_SPILL_IO;
+        auk_status rc = merge_pass(s, out);
         if (rc) {
             r_drop(out);
             return rc;
@@ -598,7 +598,7 @@ teal_status r_finish(row_store *s) {
         s->file = out;
         s->runs = (s->runs + FAN_IN - 1) / FAN_IN;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 void r_end_iter(row_iter *it) {
     free(it->window);
@@ -606,7 +606,7 @@ void r_end_iter(row_iter *it) {
     it->window = NULL;
     it->owned = NULL;
 }
-teal_status r_next(row_iter *it, const cell **out) {
+auk_status r_next(row_iter *it, const cell **out) {
     const row_store *s = it->store;
     *out = NULL;
     while (it->position < s->count && it->emitted < s->limit) {
@@ -614,9 +614,9 @@ teal_status r_next(row_iter *it, const cell **out) {
         if (s->file) {
             if (!it->position && s->keys) it->offset = sizeof(run);
             if (!it->window) {
-                if (it->offset > s->file->length) return TEAL_CORRUPT;
+                if (it->offset > s->file->length) return AUK_CORRUPT;
                 it->window = calloc(1, sizeof(*it->window));
-                if (!it->window) return TEAL_NO_MEMORY;
+                if (!it->window) return AUK_NO_MEMORY;
                 it->window->left = s->file->length - it->offset;
             }
             TRY(read_record(NULL, s->file->fd, &it->offset, it->window, &next));
@@ -638,5 +638,5 @@ teal_status r_next(row_iter *it, const cell **out) {
         it->emitted++;
         break;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }

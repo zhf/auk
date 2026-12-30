@@ -23,18 +23,18 @@ const char *r_detail(const char *format, ...) {
 _Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
                "FLOAT requires binary32 storage");
 
-const char *teal_catalog_error_class(teal_status status) {
+const char *auk_catalog_error_class(auk_status status) {
     switch (status) {
-    case TEAL_SYNTAX: return "Parser Error";
-    case TEAL_BINDING: return "Binder Error";
-    case TEAL_CATALOG_ERROR: return "Catalog Error";
-    case TEAL_CONVERSION: return "Conversion Error";
-    case TEAL_OVERFLOW:
-    case TEAL_NUMERIC_RANGE: return "Out of Range Error";
-    case TEAL_SQL_ARGUMENT:
-    case TEAL_DIVIDE_BY_ZERO:
-    case TEAL_INPUT: return "Invalid Input Error";
-    default: return teal_status_string(status);
+    case AUK_SYNTAX: return "Parser Error";
+    case AUK_BINDING: return "Binder Error";
+    case AUK_CATALOG_ERROR: return "Catalog Error";
+    case AUK_CONVERSION: return "Conversion Error";
+    case AUK_OVERFLOW:
+    case AUK_NUMERIC_RANGE: return "Out of Range Error";
+    case AUK_SQL_ARGUMENT:
+    case AUK_DIVIDE_BY_ZERO:
+    case AUK_INPUT: return "Invalid Input Error";
+    default: return auk_status_string(status);
     }
 }
 
@@ -78,7 +78,7 @@ const char *r_type_name(dtype t, char *decimal) {
                                         "TIMESTAMP_NS",
                                         "\"NULL\"",
                                         "SMALLINT"};
-    if (t.id == TEAL_DECIMAL) {
+    if (t.id == AUK_DECIMAL) {
         if (!decimal) return NULL;
         snprintf(decimal, 32, "DECIMAL(%u,%u)", t.precision, t.scale);
         return decimal;
@@ -87,18 +87,18 @@ const char *r_type_name(dtype t, char *decimal) {
 }
 
 bool r_type(dtype t) {
-    return t.id == TEAL_DECIMAL ? t.precision && t.precision <= 38 && t.scale <= t.precision
-                                : (t.id <= TEAL_TIMESTAMP || r_integer(t) || t.id == TEAL_FLOAT ||
-                                   (t.id >= TEAL_TIMESTAMP_TZ && t.id <= TEAL_SMALLINT)) &&
+    return t.id == AUK_DECIMAL ? t.precision && t.precision <= 38 && t.scale <= t.precision
+                                : (t.id <= AUK_TIMESTAMP || r_integer(t) || t.id == AUK_FLOAT ||
+                                   (t.id >= AUK_TIMESTAMP_TZ && t.id <= AUK_SMALLINT)) &&
                                       !t.precision && !t.scale;
 }
 bool r_same(dtype a, dtype b) { return a.id == b.id && a.precision == b.precision && a.scale == b.scale; }
 static bool name_ok(const char *s) {
-    size_t n = strnlen(s, TEAL_NAME);
-    return n && n < TEAL_NAME && teal_valid_text(s, n);
+    size_t n = strnlen(s, AUK_NAME);
+    return n && n < AUK_NAME && auk_valid_text(s, n);
 }
-bool r_schema(const teal_schema *s, bool unique) {
-    if (!s || !s->count || s->count > TEAL_FIELDS) return false;
+bool r_schema(const auk_schema *s, bool unique) {
+    if (!s || !s->count || s->count > AUK_FIELDS) return false;
     for (unsigned i = 0; i < s->count; ++i) {
         if (!r_type(s->fields[i].type) || !name_ok(s->fields[i].name)) return false;
         if (unique)
@@ -107,162 +107,162 @@ bool r_schema(const teal_schema *s, bool unique) {
     }
     return true;
 }
-bool r_equal_schema(const teal_schema *s, const teal_schema *t) {
+bool r_equal_schema(const auk_schema *s, const auk_schema *t) {
     if (s->count != t->count) return false;
     for (unsigned i = 0; i < s->count; ++i)
         if (strcmp(s->fields[i].name, t->fields[i].name) || !r_same(s->fields[i].type, t->fields[i].type))
             return false;
     return true;
 }
-teal_status r_float(double value, cell *out) {
-    if (!isfinite(value) || value > FLT_MAX || value < -FLT_MAX) return TEAL_NUMERIC_RANGE;
+auk_status r_float(double value, cell *out) {
+    if (!isfinite(value) || value > FLT_MAX || value < -FLT_MAX) return AUK_NUMERIC_RANGE;
     *out = (cell){.as.real = (float)value};
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status r_valid(dtype t, cell x) {
-    if (!r_type(t) || x.is_null > 1) return TEAL_INVALID;
-    if (x.is_null) return TEAL_OK;
+auk_status r_valid(dtype t, cell x) {
+    if (!r_type(t) || x.is_null > 1) return AUK_INVALID;
+    if (x.is_null) return AUK_OK;
     switch (t.id) {
-    case TEAL_SQLNULL: return TEAL_INPUT;
-    case TEAL_SMALLINT: return x.as.i >= INT16_MIN && x.as.i <= INT16_MAX ? TEAL_OK : TEAL_OVERFLOW;
-    case TEAL_TIME: return x.as.i >= 0 && x.as.i < INT64_C(86400000000) ? TEAL_OK : TEAL_INPUT;
-    case TEAL_INTEGER: return x.as.i >= INT32_MIN && x.as.i <= INT32_MAX ? TEAL_OK : TEAL_OVERFLOW;
-    case TEAL_HUGEINT: {
+    case AUK_SQLNULL: return AUK_INPUT;
+    case AUK_SMALLINT: return x.as.i >= INT16_MIN && x.as.i <= INT16_MAX ? AUK_OK : AUK_OVERFLOW;
+    case AUK_TIME: return x.as.i >= 0 && x.as.i < INT64_C(86400000000) ? AUK_OK : AUK_INPUT;
+    case AUK_INTEGER: return x.as.i >= INT32_MIN && x.as.i <= INT32_MAX ? AUK_OK : AUK_OVERFLOW;
+    case AUK_HUGEINT: {
         __int128 v;
-        return r_parse_wide(x.as.text, x.length, &v) ? TEAL_OK : TEAL_INPUT;
+        return r_parse_wide(x.as.text, x.length, &v) ? AUK_OK : AUK_INPUT;
     }
-    case TEAL_FLOAT: {
+    case AUK_FLOAT: {
         cell narrowed;
-        return !r_float(x.as.real, &narrowed) && narrowed.as.real == x.as.real ? TEAL_OK : TEAL_NUMERIC_RANGE;
+        return !r_float(x.as.real, &narrowed) && narrowed.as.real == x.as.real ? AUK_OK : AUK_NUMERIC_RANGE;
     }
-    case TEAL_TIMESTAMP_TZ: return teal_valid_time(TEAL_TIMESTAMP, x.as.i) ? TEAL_OK : TEAL_INPUT;
-    case TEAL_DOUBLE: return isfinite(x.as.real) ? TEAL_OK : TEAL_NUMERIC_RANGE;
-    case TEAL_TEXT: return teal_valid_text(x.as.text, x.length) ? TEAL_OK : TEAL_INPUT;
-    case TEAL_BOOLEAN: return x.as.i == 0 || x.as.i == 1 ? TEAL_OK : TEAL_INPUT;
-    case TEAL_DATE:
-    case TEAL_TIMESTAMP: return teal_valid_time((teal_type)t.id, x.as.i) ? TEAL_OK : TEAL_INPUT;
-    case TEAL_DECIMAL: {
+    case AUK_TIMESTAMP_TZ: return auk_valid_time(AUK_TIMESTAMP, x.as.i) ? AUK_OK : AUK_INPUT;
+    case AUK_DOUBLE: return isfinite(x.as.real) ? AUK_OK : AUK_NUMERIC_RANGE;
+    case AUK_TEXT: return auk_valid_text(x.as.text, x.length) ? AUK_OK : AUK_INPUT;
+    case AUK_BOOLEAN: return x.as.i == 0 || x.as.i == 1 ? AUK_OK : AUK_INPUT;
+    case AUK_DATE:
+    case AUK_TIMESTAMP: return auk_valid_time((auk_type)t.id, x.as.i) ? AUK_OK : AUK_INPUT;
+    case AUK_DECIMAL: {
         if (r_wide_decimal(t)) {
             __int128 v;
-            if (!r_parse_wide(x.as.text, x.length, &v)) return TEAL_INPUT;
+            if (!r_parse_wide(x.as.text, x.length, &v)) return AUK_INPUT;
             __int128 limit = r_pow128(t.precision);
-            return v > -limit && v < limit ? TEAL_OK : TEAL_OVERFLOW;
+            return v > -limit && v < limit ? AUK_OK : AUK_OVERFLOW;
         }
         int64_t lim = r_power(t.precision);
-        return x.as.i > -lim && x.as.i < lim ? TEAL_OK : TEAL_OVERFLOW;
+        return x.as.i > -lim && x.as.i < lim ? AUK_OK : AUK_OVERFLOW;
     }
-    default: return TEAL_OK;
+    default: return AUK_OK;
     }
 }
 int r_compare(cell a, cell b, dtype t) {
     if (a.is_null || b.is_null) return (int)a.is_null - (int)b.is_null;
-    if (t.id == TEAL_HUGEINT || r_wide_decimal(t)) {
+    if (t.id == AUK_HUGEINT || r_wide_decimal(t)) {
         __int128 x = r_wide(a, t), y = r_wide(b, t);
         return (x > y) - (x < y);
     }
-    if (t.id == TEAL_TEXT) {
+    if (t.id == AUK_TEXT) {
         int cmp = memcmp(a.as.text, b.as.text, a.length < b.length ? a.length : b.length);
         return cmp ? (cmp > 0 ? 1 : -1) : (a.length > b.length) - (a.length < b.length);
     }
     if (r_real(t)) return (a.as.real > b.as.real) - (a.as.real < b.as.real);
     return (a.as.i > b.as.i) - (a.as.i < b.as.i);
 }
-teal_status teal_dtype_parse(const char *spec, dtype *out) {
-    if (!spec || !out) return TEAL_INVALID;
-    for (int i = 0; i <= TEAL_TIMESTAMP; ++i)
-        if (!strcasecmp(spec, teal_type_name((teal_type)i))) {
+auk_status auk_dtype_parse(const char *spec, dtype *out) {
+    if (!spec || !out) return AUK_INVALID;
+    for (int i = 0; i <= AUK_TIMESTAMP; ++i)
+        if (!strcasecmp(spec, auk_type_name((auk_type)i))) {
             *out = KIND(i);
-            return TEAL_OK;
+            return AUK_OK;
         }
     if (!strcasecmp(spec, "integer") || !strcasecmp(spec, "int") || !strcasecmp(spec, "int32")) {
-        *out = KIND(TEAL_INTEGER);
-        return TEAL_OK;
+        *out = KIND(AUK_INTEGER);
+        return AUK_OK;
     }
     if (!strcasecmp(spec, "hugeint") || !strcasecmp(spec, "int128")) {
-        *out = KIND(TEAL_HUGEINT);
-        return TEAL_OK;
+        *out = KIND(AUK_HUGEINT);
+        return AUK_OK;
     }
     if (!strcasecmp(spec, "float") || !strcasecmp(spec, "real") || !strcasecmp(spec, "float4")) {
-        *out = KIND(TEAL_FLOAT);
-        return TEAL_OK;
+        *out = KIND(AUK_FLOAT);
+        return AUK_OK;
     }
     if (!strcasecmp(spec, "timestamptz")) {
-        *out = KIND(TEAL_TIMESTAMP_TZ);
-        return TEAL_OK;
+        *out = KIND(AUK_TIMESTAMP_TZ);
+        return AUK_OK;
     }
     if (!strcasecmp(spec, "varchar")) {
-        *out = KIND(TEAL_TEXT);
-        return TEAL_OK;
+        *out = KIND(AUK_TEXT);
+        return AUK_OK;
     }
     if (!strncasecmp(spec, "decimal(", 8)) {
         const char *p = spec + 8;
         int a = 0, b = 0;
-        if (*p < '0' || *p > '9') return TEAL_INPUT;
+        if (*p < '0' || *p > '9') return AUK_INPUT;
         while (*p >= '0' && *p <= '9') {
             a = 10 * a + *p++ - '0';
-            if (a > 18) return TEAL_INPUT;
+            if (a > 18) return AUK_INPUT;
         }
-        if (*p++ != ',' || *p < '0' || *p > '9') return TEAL_INPUT;
+        if (*p++ != ',' || *p < '0' || *p > '9') return AUK_INPUT;
         while (*p >= '0' && *p <= '9') {
             b = 10 * b + *p++ - '0';
-            if (b > a) return TEAL_INPUT;
+            if (b > a) return AUK_INPUT;
         }
         if (a && !strcmp(p, ")")) {
-            *out = (dtype){TEAL_DECIMAL, (uint8_t)a, (uint8_t)b};
-            return TEAL_OK;
+            *out = (dtype){AUK_DECIMAL, (uint8_t)a, (uint8_t)b};
+            return AUK_OK;
         }
     }
-    return TEAL_INPUT;
+    return AUK_INPUT;
 }
 /* CSV slices need not be NUL terminated. Callers validate the type and
  * the CSV lexer rejects embedded zero bytes before conversion. */
-static teal_status parse_span(dtype t, const char *p, size_t n, cell *out) {
+static auk_status parse_span(dtype t, const char *p, size_t n, cell *out) {
     *out = (cell){.is_null = p == NULL};
-    if (!p) return TEAL_OK;
+    if (!p) return AUK_OK;
     switch (t.id) {
-    case TEAL_HUGEINT:
-        if (n > 40) return TEAL_OVERFLOW;
+    case AUK_HUGEINT:
+        if (n > 40) return AUK_OVERFLOW;
         out->as.text = p;
         out->length = (uint32_t)n;
         break;
-    case TEAL_TEXT:
-        if (n > TEAL_MAX_TEXT) return TEAL_RESOURCE_LIMIT;
+    case AUK_TEXT:
+        if (n > AUK_MAX_TEXT) return AUK_RESOURCE_LIMIT;
         out->as.text = p;
         out->length = (uint32_t)n;
-        return teal_valid_text(p, n) ? TEAL_OK : TEAL_INPUT;
-    case TEAL_SMALLINT:
-    case TEAL_INTEGER:
-    case TEAL_BIGINT:
-        if (!teal_parse_i64(p, n, &out->as.i)) return TEAL_INPUT;
-        if (t.id == TEAL_SMALLINT) return r_valid(t, *out);
-        if (t.id == TEAL_INTEGER && (out->as.i < INT32_MIN || out->as.i > INT32_MAX)) return TEAL_OVERFLOW;
-        return TEAL_OK;
-    case TEAL_TIMESTAMP_TZ: return teal_parse_temporal(TEAL_TIMESTAMP, p, n, &out->as.i);
-    case TEAL_FLOAT:
-    case TEAL_DOUBLE:
-        if (!parse_real(p, n, &out->as.real)) return TEAL_INPUT;
-        if (t.id == TEAL_FLOAT) {
+        return auk_valid_text(p, n) ? AUK_OK : AUK_INPUT;
+    case AUK_SMALLINT:
+    case AUK_INTEGER:
+    case AUK_BIGINT:
+        if (!auk_parse_i64(p, n, &out->as.i)) return AUK_INPUT;
+        if (t.id == AUK_SMALLINT) return r_valid(t, *out);
+        if (t.id == AUK_INTEGER && (out->as.i < INT32_MIN || out->as.i > INT32_MAX)) return AUK_OVERFLOW;
+        return AUK_OK;
+    case AUK_TIMESTAMP_TZ: return auk_parse_temporal(AUK_TIMESTAMP, p, n, &out->as.i);
+    case AUK_FLOAT:
+    case AUK_DOUBLE:
+        if (!parse_real(p, n, &out->as.real)) return AUK_INPUT;
+        if (t.id == AUK_FLOAT) {
             /* The input grammar was checked above. Convert directly to
              * binary32 to avoid double rounding and accept FLT_MAX text. */
             char text[96];
-            if (n >= sizeof(text)) return TEAL_INPUT;
+            if (n >= sizeof(text)) return AUK_INPUT;
             memcpy(text, p, n);
             text[n] = 0;
             out->as.real = strtof(text, NULL);
         }
         break;
-    case TEAL_BOOLEAN:
+    case AUK_BOOLEAN:
         if (n == 4 && !strncasecmp(p, "true", 4)) out->as.i = 1;
-        else if (n != 5 || strncasecmp(p, "false", 5)) return TEAL_INPUT;
+        else if (n != 5 || strncasecmp(p, "false", 5)) return AUK_INPUT;
         break;
-    case TEAL_DECIMAL: {
+    case AUK_DECIMAL: {
         /* This borrowing API cannot allocate a coefficient span. Wide SQL
          * literals and casts use r_cast with caller-owned scratch space. */
-        if (r_wide_decimal(t)) return TEAL_INCOMPATIBLE;
+        if (r_wide_decimal(t)) return AUK_INCOMPATIBLE;
         const char *end = p + n;
         bool neg = n && *p == '-';
         p += neg;
-        if (p == end || *p < '0' || *p > '9') return TEAL_INPUT;
+        if (p == end || *p < '0' || *p > '9') return AUK_INPUT;
         int scale = -1;
         int64_t v = 0;
         for (; p < end; p++) {
@@ -270,54 +270,54 @@ static teal_status parse_span(dtype t, const char *p, size_t n, cell *out) {
                 scale = 0;
                 continue;
             }
-            if (*p < '0' || *p > '9') return TEAL_INPUT;
-            if (v >= INT64_C(100000000000000000)) return TEAL_OVERFLOW;
+            if (*p < '0' || *p > '9') return AUK_INPUT;
+            if (v >= INT64_C(100000000000000000)) return AUK_OVERFLOW;
             v = 10 * v + *p - '0';
-            if (scale >= 0 && ++scale > t.scale) return TEAL_INPUT;
+            if (scale >= 0 && ++scale > t.scale) return AUK_INPUT;
         }
-        if (!scale) return TEAL_INPUT;
+        if (!scale) return AUK_INPUT;
         if (scale < 0) scale = 0;
         while (scale++ < t.scale) {
-            if (v >= INT64_C(100000000000000000)) return TEAL_OVERFLOW;
+            if (v >= INT64_C(100000000000000000)) return AUK_OVERFLOW;
             v *= 10;
         }
         out->as.i = neg ? -v : v;
-        return v < r_power(t.precision) ? TEAL_OK : TEAL_OVERFLOW;
+        return v < r_power(t.precision) ? AUK_OK : AUK_OVERFLOW;
     }
-    default: return teal_parse_temporal((teal_type)t.id, p, n, &out->as.i);
+    default: return auk_parse_temporal((auk_type)t.id, p, n, &out->as.i);
     }
     return r_valid(t, *out);
 }
-teal_status teal_datum_parse(dtype t, const char *p, cell *out) {
-    if (!r_type(t) || !out) return TEAL_INVALID;
+auk_status auk_datum_parse(dtype t, const char *p, cell *out) {
+    if (!r_type(t) || !out) return AUK_INVALID;
     return parse_span(t, p, p ? strlen(p) : 0, out);
 }
-source *r_find(const teal_catalog *c, const char *name) {
+source *r_find(const auk_catalog *c, const char *name) {
     if (c && name)
         for (int i = 0; i < c->n; i++)
             if (!strcasecmp(c->entries[i].spec.name, name)) return (source *)&c->entries[i];
     return NULL;
 }
-teal_status r_register(teal_catalog *c, const char *name, source *s) {
-    if (!c || !name || !name_ok(name) || r_find(c, name) || !r_schema(&s->spec.schema, true)) return TEAL_BINDING;
-    if (c->n == R_TABLES) return TEAL_RESOURCE_LIMIT;
+auk_status r_register(auk_catalog *c, const char *name, source *s) {
+    if (!c || !name || !name_ok(name) || r_find(c, name) || !r_schema(&s->spec.schema, true)) return AUK_BINDING;
+    if (c->n == R_TABLES) return AUK_RESOURCE_LIMIT;
     strcpy(s->spec.name, name);
     c->entries[c->n++] = *s;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status teal_catalog_create(teal_catalog **out) {
-    if (!out) return TEAL_INVALID;
-    *out = calloc(1, sizeof(teal_catalog));
-    return *out ? TEAL_OK : TEAL_NO_MEMORY;
+auk_status auk_catalog_create(auk_catalog **out) {
+    if (!out) return AUK_INVALID;
+    *out = calloc(1, sizeof(auk_catalog));
+    return *out ? AUK_OK : AUK_NO_MEMORY;
 }
 static void release_source(source *s) {
     free(s->path);
     if (s->file) r_drop(s->file);
-    teal_db_close(s->reader);
+    auk_db_close(s->reader);
 }
 /* Internal mutators hold the catalog write lock. Stored row buffers belong
  * to their registrant. File handles and paths belong to the catalog. */
-void r_remove_source(teal_catalog *c, size_t slot) {
+void r_remove_source(auk_catalog *c, size_t slot) {
     if (!c || slot >= (size_t)c->n) return;
     size_t last = (size_t)--c->n;
     release_source(c->entries + slot);
@@ -325,30 +325,30 @@ void r_remove_source(teal_catalog *c, size_t slot) {
     c->entries[last] = (source){0};
 }
 
-void teal_catalog_destroy(teal_catalog *c) {
+void auk_catalog_destroy(auk_catalog *c) {
     if (c)
         for (int i = 0; i < c->n; ++i) release_source(c->entries + i);
     free(c);
 }
-const teal_schema *teal_catalog_schema(const teal_catalog *c, const char *name) {
+const auk_schema *auk_catalog_schema(const auk_catalog *c, const char *name) {
     source *s = r_find(c, name);
     return s ? &s->spec.schema : NULL;
 }
-teal_status teal_catalog_info(const teal_catalog *c, const char *name, teal_storage_info *info) {
+auk_status auk_catalog_info(const auk_catalog *c, const char *name, auk_storage_info *info) {
     source *s = r_find(c, name);
-    if (!s || !info || !s->reader) return TEAL_INVALID;
+    if (!s || !info || !s->reader) return AUK_INVALID;
     *info = s->info;
-    return TEAL_OK;
+    return AUK_OK;
 }
 static void pair_schema(source *s) {
-    teal_schema *t = &s->spec.schema;
+    auk_schema *t = &s->spec.schema;
     t->count = 2;
     strcpy(t->fields[0].name, "event_id");
     strcpy(t->fields[1].name, "amount");
     t->fields[1].type = KIND(s->reader ? s->info.amount_type : s->table->amount_type);
 }
-teal_status teal_catalog_table(teal_catalog *c, const char *name, const teal_table *table) {
-    if (!table || table->disk) return TEAL_INVALID;
+auk_status auk_catalog_table(auk_catalog *c, const char *name, const auk_table *table) {
+    if (!table || table->disk) return AUK_INVALID;
     source s = {.kind = R_MEMORY, .table = table};
     pair_schema(&s);
     return r_register(c, name, &s);
@@ -359,13 +359,13 @@ typedef struct {
     unsigned char *input;
     size_t pos, end;
     uint64_t remaining;
-    size_t cap, n, offset[TEAL_FIELDS], length[TEAL_FIELDS];
-    bool missing[TEAL_FIELDS];
+    size_t cap, n, offset[AUK_FIELDS], length[AUK_FIELDS];
+    bool missing[AUK_FIELDS];
     unsigned fields;
     bool bounded;
 } csv;
 enum { CSV_BLOCK = 65536 };
-_Static_assert(CSV_BLOCK <= TEAL_MAX_TEXT, "borrowed fields must fit the text limit");
+_Static_assert(CSV_BLOCK <= AUK_MAX_TEXT, "borrowed fields must fit the text limit");
 static inline int csv_byte(FILE *f, csv *r) {
     if (r->pos == r->end) {
         r->pos = 0;
@@ -377,13 +377,13 @@ static inline int csv_byte(FILE *f, csv *r) {
     return r->input[r->pos++];
 }
 
-static teal_status csv_record(FILE *f, csv *r) {
+static auk_status csv_record(FILE *f, csv *r) {
     r->n = 0;
     r->fields = 0;
     int ch = csv_byte(f, r);
-    if (ch == EOF) return ferror(f) ? TEAL_IO : TEAL_OK;
+    if (ch == EOF) return ferror(f) ? AUK_IO : AUK_OK;
     for (;;) {
-        if (r->fields >= TEAL_FIELDS) return TEAL_RESOURCE_LIMIT;
+        if (r->fields >= AUK_FIELDS) return AUK_RESOURCE_LIMIT;
         size_t start = r->offset[r->fields] = r->n;
         bool quoted = ch == '"';
         if (quoted) ch = csv_byte(f, r);
@@ -392,12 +392,12 @@ static teal_status csv_record(FILE *f, csv *r) {
                 ch = csv_byte(f, r);
                 if (ch != '"') break;
             } else if (!quoted && (ch == ',' || ch == '\r' || ch == '\n' || ch == EOF)) break;
-            else if (ch == EOF || ch == 0 || ch == '"') return TEAL_INPUT;
-            if (r->n - start >= TEAL_MAX_TEXT) return TEAL_RESOURCE_LIMIT;
+            else if (ch == EOF || ch == 0 || ch == '"') return AUK_INPUT;
+            if (r->n - start >= AUK_MAX_TEXT) return AUK_RESOURCE_LIMIT;
             if (r->n + 1 >= r->cap) {
                 size_t cap = r->cap ? 2 * r->cap : 256;
                 char *p = realloc(r->buf, cap);
-                if (!p) return TEAL_NO_MEMORY;
+                if (!p) return AUK_NO_MEMORY;
                 r->buf = p;
                 r->cap = cap;
             }
@@ -408,7 +408,7 @@ static teal_status csv_record(FILE *f, csv *r) {
         r->missing[r->fields++] = !quoted && start == r->n;
         if (r->n == r->cap) {
             char *p = realloc(r->buf, r->cap + 256);
-            if (!p) return TEAL_NO_MEMORY;
+            if (!p) return AUK_NO_MEMORY;
             r->buf = p;
             r->cap += 256;
         }
@@ -419,21 +419,21 @@ static teal_status csv_record(FILE *f, csv *r) {
         }
         if (ch == '\r') {
             ch = csv_byte(f, r);
-            if (ch != '\n') return TEAL_INPUT;
+            if (ch != '\n') return AUK_INPUT;
         }
-        if (ch != '\n' && ch != EOF) return TEAL_INPUT;
-        return ferror(f) ? TEAL_IO : TEAL_OK;
+        if (ch != '\n' && ch != EOF) return AUK_INPUT;
+        return ferror(f) ? AUK_IO : AUK_OK;
     }
 }
-static teal_status csv_header(FILE *f, teal_schema *s, const char *spec, csv *r) {
+static auk_status csv_header(FILE *f, auk_schema *s, const char *spec, csv *r) {
     r->input = malloc(CSV_BLOCK);
-    if (!r->input) return TEAL_NO_MEMORY;
+    if (!r->input) return AUK_NO_MEMORY;
     TRY(csv_record(f, r));
-    if (!r->fields) return TEAL_INPUT;
+    if (!r->fields) return AUK_INPUT;
     s->count = r->fields;
     for (unsigned i = 0; i < r->fields; i++) {
         const char *name = r->buf + r->offset[i];
-        if (!name_ok(name)) return TEAL_INPUT;
+        if (!name_ok(name)) return AUK_INPUT;
         strcpy(s->fields[i].name, name);
         if (spec) {
             const char *end = spec;
@@ -443,15 +443,15 @@ static teal_status csv_header(FILE *f, teal_schema *s, const char *spec, csv *r)
                 else if (*end == ')') depth--;
                 end++;
             }
-            if (end - spec >= 64 || (*end != 0) != (i + 1 < r->fields)) return TEAL_INPUT;
+            if (end - spec >= 64 || (*end != 0) != (i + 1 < r->fields)) return AUK_INPUT;
             char buf[64];
             memcpy(buf, spec, (size_t)(end - spec));
             buf[end - spec] = 0;
-            TRY(teal_dtype_parse(buf, &s->fields[i].type));
+            TRY(auk_dtype_parse(buf, &s->fields[i].type));
             spec = end + (*end != 0);
         }
     }
-    return r_schema(s, true) ? TEAL_OK : TEAL_BINDING;
+    return r_schema(s, true) ? AUK_OK : AUK_BINDING;
 }
 /* Stop at any delimiter, control byte or non-ASCII byte. A false positive
  * merely hands the next bytes to the scalar loop. No unaligned loads. */
@@ -480,7 +480,7 @@ static inline const unsigned char *csv_number(const unsigned char *p, dtype type
         n = n * 10 + digit;
         digit = *++p - '0';
     } while (digit < 10 && p - start < 18);
-    if (type.id == TEAL_DECIMAL) {
+    if (type.id == AUK_DECIMAL) {
         unsigned whole = (unsigned)(p - start);
         unsigned places = 0;
         if (*p == '.') {
@@ -492,7 +492,7 @@ static inline const unsigned char *csv_number(const unsigned char *p, dtype type
         /* Additional leading zeros may still be legal. */
         if (places > type.scale || whole + type.scale > type.precision) return NULL;
         if (places < type.scale) n *= r_power(type.scale - places);
-    } else if (type.id == TEAL_INTEGER && n > (int64_t)INT32_MAX + neg) return NULL;
+    } else if (type.id == AUK_INTEGER && n > (int64_t)INT32_MAX + neg) return NULL;
     *v = (cell){.as.i = neg ? -n : n};
     return p;
 }
@@ -501,7 +501,7 @@ static inline const unsigned char *csv_number(const unsigned char *p, dtype type
  * cursor only after validating every field and the record terminator.
  * Otherwise the general reader handles quoting, split records, large
  * numbers and diagnostics from the original record position. */
-static bool csv_slices(csv *r, const teal_schema *s, cell *values) {
+static bool csv_slices(csv *r, const auk_schema *s, cell *values) {
     const unsigned char *p = r->input + r->pos, *end = r->input + r->end;
     for (unsigned i = 0; i < s->count; i++) {
         if (p == end) return false;
@@ -509,13 +509,13 @@ static bool csv_slices(csv *r, const teal_schema *s, cell *values) {
         cell *v = values + i;
         if (*p == ',' || *p == '\n' || *p == '\r') {
             *v = (cell){.is_null = true};
-        } else if (end - p >= 21 && (type.id == TEAL_BIGINT || type.id == TEAL_INTEGER ||
-                                     (type.id == TEAL_DECIMAL && type.precision <= 18))) {
+        } else if (end - p >= 21 && (type.id == AUK_BIGINT || type.id == AUK_INTEGER ||
+                                     (type.id == AUK_DECIMAL && type.precision <= 18))) {
             p = csv_number(p, type, v);
             if (!p) return false;
-        } else if (type.id == TEAL_DATE && end - p >= 11) {
+        } else if (type.id == AUK_DATE && end - p >= 11) {
             *v = (cell){0};
-            if (!teal_iso_day((const char *)p, &v->as.i)) return false;
+            if (!auk_iso_day((const char *)p, &v->as.i)) return false;
             p += 10;
         } else {
             bool quoted = *p == '"';
@@ -530,7 +530,7 @@ static bool csv_slices(csv *r, const teal_schema *s, cell *values) {
                 while (p < end && !stop[*p]) high |= *p++;
             }
             const char *text = (const char *)start;
-            if (type.id == TEAL_TEXT && high < 128) *v = (cell){.as.text = text, .length = (uint32_t)(p - start)};
+            if (type.id == AUK_TEXT && high < 128) *v = (cell){.as.text = text, .length = (uint32_t)(p - start)};
             else if (parse_span(type, text, (size_t)(p - start), v)) return false;
             if (quoted) {
                 if (p == end || *p != '"') return false;
@@ -549,21 +549,21 @@ static bool csv_slices(csv *r, const teal_schema *s, cell *values) {
     return true;
 }
 
-static teal_status csv_rows(FILE *f, const teal_schema *s, visitor emit, void *ctx, csv *r, teal_error *e,
+static auk_status csv_rows(FILE *f, const auk_schema *s, visitor emit, void *ctx, csv *r, auk_error *e,
                             size_t limit) {
     for (size_t n = 2;; ++n) {
-        cell values[TEAL_FIELDS];
+        cell values[AUK_FIELDS];
         if (!csv_slices(r, s, values)) {
-            teal_status rc = csv_record(f, r);
-            if (rc != TEAL_OK || (r->fields && r->fields != s->count)) {
+            auk_status rc = csv_record(f, r);
+            if (rc != AUK_OK || (r->fields && r->fields != s->count)) {
                 if (e) e->row = n;
-                return rc == TEAL_OK ? TEAL_INPUT : rc;
+                return rc == AUK_OK ? AUK_INPUT : rc;
             }
-            if (!r->fields) return TEAL_OK;
+            if (!r->fields) return AUK_OK;
             for (unsigned i = 0; i < r->fields; i++) {
                 rc = parse_span(s->fields[i].type, r->missing[i] ? NULL : r->buf + r->offset[i], r->length[i],
                                 values + i);
-                if (rc != TEAL_OK) {
+                if (rc != AUK_OK) {
                     if (e) {
                         e->row = n;
                         e->field = i + 1;
@@ -573,13 +573,13 @@ static teal_status csv_rows(FILE *f, const teal_schema *s, visitor emit, void *c
             }
         }
         TRY(emit(ctx, values));
-        if (limit && n - 1 == limit) return TEAL_OK;
+        if (limit && n - 1 == limit) return AUK_OK;
     }
 }
-static teal_status csv_scan(FILE *f, const teal_schema *s, visitor emit, void *ctx, csv *r, teal_error *e) {
-    teal_schema actual = *s;
+static auk_status csv_scan(FILE *f, const auk_schema *s, visitor emit, void *ctx, csv *r, auk_error *e) {
+    auk_schema actual = *s;
     TRY(csv_header(f, &actual, NULL, r));
-    if (!r_equal_schema(s, &actual)) return TEAL_INCOMPATIBLE;
+    if (!r_equal_schema(s, &actual)) return AUK_INCOMPATIBLE;
     return csv_rows(f, s, emit, ctx, r, e, 0);
 }
 
@@ -596,7 +596,7 @@ unsigned r_csv_split(const source *src, unsigned workers, uint64_t *cuts, visito
     if (!f) return 0;
     csv r = {0};
     unsigned n = 0;
-    teal_schema actual = src->spec.schema;
+    auk_schema actual = src->spec.schema;
     if (csv_header(f, &actual, NULL, &r) || !r_equal_schema(&actual, &src->spec.schema)) goto done;
     off_t pos = ftello(f);
     if (pos < 0 || pos < (off_t)(r.end - r.pos)) goto done;
@@ -628,39 +628,39 @@ done:
     return n;
 }
 
-teal_status r_csv_range(const source *src, uint64_t begin, uint64_t end, visitor emit, void *ctx) {
+auk_status r_csv_range(const source *src, uint64_t begin, uint64_t end, visitor emit, void *ctx) {
     FILE *f = fopen(src->path, "rb");
-    if (!f) return TEAL_IO;
+    if (!f) return AUK_IO;
     csv r = {.bounded = true, .remaining = end - begin, .input = malloc(CSV_BLOCK)};
-    teal_status rc = !r.input                            ? TEAL_NO_MEMORY
-                     : fseeko(f, (off_t)begin, SEEK_SET) ? TEAL_IO
+    auk_status rc = !r.input                            ? AUK_NO_MEMORY
+                     : fseeko(f, (off_t)begin, SEEK_SET) ? AUK_IO
                                                          : csv_rows(f, &src->spec.schema, emit, ctx, &r, NULL, 0);
     free(r.input);
     free(r.buf);
-    if ((fclose(f) || r.remaining) && !rc) rc = TEAL_IO;
+    if ((fclose(f) || r.remaining) && !rc) rc = AUK_IO;
     return rc;
 }
 /* A completed file is synced before its name becomes visible. */
-teal_status r_publish(const char *path, teal_status (*fill)(FILE *, void *), void *arg) {
-    if (!path || !*path) return TEAL_INVALID;
+auk_status r_publish(const char *path, auk_status (*fill)(FILE *, void *), void *arg) {
+    if (!path || !*path) return AUK_INVALID;
     size_t n = strlen(path);
-    if (n > SIZE_MAX - 16) return TEAL_INVALID;
+    if (n > SIZE_MAX - 16) return AUK_INVALID;
     char *p = malloc(n + 16);
-    if (!p) return TEAL_NO_MEMORY;
+    if (!p) return AUK_NO_MEMORY;
     memcpy(p, path, n);
     strcpy(p + n, ".tmp.XXXXXX");
     int fd = mkstemp(p);
     if (fd < 0) {
         free(p);
-        return TEAL_IO;
+        return AUK_IO;
     }
     FILE *f = fdopen(fd, "w+b");
-    teal_status rc = f ? fill(f, arg) : TEAL_IO;
+    auk_status rc = f ? fill(f, arg) : AUK_IO;
     if (f) {
-        if (rc == TEAL_OK && (fflush(f) || fsync(fd))) rc = TEAL_IO;
-        if (fclose(f) && rc == TEAL_OK) rc = TEAL_IO;
+        if (rc == AUK_OK && (fflush(f) || fsync(fd))) rc = AUK_IO;
+        if (fclose(f) && rc == AUK_OK) rc = AUK_IO;
     } else close(fd);
-    if (rc == TEAL_OK && link(p, path)) rc = errno == EEXIST ? TEAL_EXISTS : TEAL_IO;
+    if (rc == AUK_OK && link(p, path)) rc = errno == EEXIST ? AUK_EXISTS : AUK_IO;
     unlink(p);
     free(p);
     return rc;
@@ -668,27 +668,27 @@ teal_status r_publish(const char *path, teal_status (*fill)(FILE *, void *), voi
 typedef struct {
     char magic[8];
     uint64_t rows;
-    teal_schema schema;
+    auk_schema schema;
     uint32_t crc;
 } pack_header;
-static teal_status header(FILE *f, pack_header *h) {
-    if (fread(h, 1, sizeof(*h), f) != sizeof(*h) || memcmp(h->magic, "TEALPK01", 8) ||
-        teal_crc32((uint8_t *)h, offsetof(pack_header, crc)) != h->crc || !r_schema(&h->schema, true))
-        return TEAL_CORRUPT;
-    return TEAL_OK;
+static auk_status header(FILE *f, pack_header *h) {
+    if (fread(h, 1, sizeof(*h), f) != sizeof(*h) || memcmp(h->magic, "AUK_PK01", 8) ||
+        auk_crc32((uint8_t *)h, offsetof(pack_header, crc)) != h->crc || !r_schema(&h->schema, true))
+        return AUK_CORRUPT;
+    return AUK_OK;
 }
 static bool suffix(const char *p, const char *ext) {
     size_t n = strlen(p), m = strlen(ext);
     return n >= m && !strcmp(p + n - m, ext);
 }
-teal_status teal_catalog_file(teal_catalog *c, const char *name, const char *path, const char *types,
-                              teal_error *e) {
-    if (e) *e = (teal_error){0};
-    if (!path || !name || !c) return TEAL_INVALID;
+auk_status auk_catalog_file(auk_catalog *c, const char *name, const char *path, const char *types,
+                              auk_error *e) {
+    if (e) *e = (auk_error){0};
+    if (!path || !name || !c) return AUK_INVALID;
     source s = {0};
-    teal_status rc = TEAL_OK;
-    if (!types && suffix(path, ".teal")) {
-        TRY(teal_open_reader(path, &s.reader, &s.info, e));
+    auk_status rc = AUK_OK;
+    if (!types && suffix(path, ".auk")) {
+        TRY(auk_open_reader(path, &s.reader, &s.info, e));
         s.kind = R_DB;
         pair_schema(&s);
     } else if (!types && suffix(path, ".parquet")) {
@@ -696,8 +696,8 @@ teal_status teal_catalog_file(teal_catalog *c, const char *name, const char *pat
         rc = r_parquet(path, &s.spec.schema, NULL, NULL);
     } else {
         FILE *f = fopen(path, "rb");
-        if (!f) return TEAL_IO;
-        if (!types && suffix(path, ".tpack")) {
+        if (!f) return AUK_IO;
+        if (!types && suffix(path, ".aukpack")) {
             pack_header h;
             rc = header(f, &h);
             if (!rc) {
@@ -715,19 +715,19 @@ teal_status teal_catalog_file(teal_catalog *c, const char *name, const char *pat
     }
     if (!rc) {
         s.path = strdup(path);
-        if (!s.path) rc = TEAL_NO_MEMORY;
+        if (!s.path) rc = AUK_NO_MEMORY;
     }
     if (!rc) rc = r_register(c, name, &s);
     if (rc) release_source(&s);
     return rc;
 }
-static teal_status scan_pair(const teal_table *t, visitor emit, void *ctx, const scan_filter *filter) {
+static auk_status scan_pair(const auk_table *t, visitor emit, void *ctx, const scan_filter *filter) {
     for (size_t b = 0; b < t->blocks; b++) {
         if (filter && filter->key == 0 && outside_range(t->index + b, filter->low, filter->high)) {
             filter->stats->skipped++;
             continue;
         }
-        teal_view v = view_block(t, b);
+        auk_view v = view_block(t, b);
         for (size_t i = v.start; i < v.end; i++) {
             cell a[2] = {0};
             if (valid_at(v.keys, i)) a[0].as.i = v.keys.values[i];
@@ -735,8 +735,8 @@ static teal_status scan_pair(const teal_table *t, visitor emit, void *ctx, const
             if (!valid_at(v.amounts, i)) a[1].is_null = 1;
             else {
                 int64_t x = v.amounts.values[i];
-                if (t->amount_type == TEAL_DOUBLE) a[1].as.real = decode_double(x);
-                else if (t->amount_type == TEAL_TEXT) {
+                if (t->amount_type == AUK_DOUBLE) a[1].as.real = decode_double(x);
+                else if (t->amount_type == AUK_TEXT) {
                     a[1].as.text = slot_text(x);
                     a[1].length = (uint32_t)strlen(a[1].as.text);
                 } else a[1].as.i = x;
@@ -744,101 +744,101 @@ static teal_status scan_pair(const teal_table *t, visitor emit, void *ctx, const
             TRY(emit(ctx, a));
         }
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status scan_records(FILE *f, const source *s, visitor emit, void *ctx) {
+static auk_status scan_records(FILE *f, const source *s, visitor emit, void *ctx) {
     uint64_t offset = 0, rows = s->rows;
     if (s->kind == R_PACK) {
         pack_header h;
         TRY(header(f, &h));
-        if (!r_equal_schema(&h.schema, &s->spec.schema)) return TEAL_INCOMPATIBLE;
+        if (!r_equal_schema(&h.schema, &s->spec.schema)) return AUK_INCOMPATIBLE;
         rows = h.rows;
     }
-    dtype types[TEAL_FIELDS];
-    cell values[TEAL_FIELDS];
+    dtype types[AUK_FIELDS];
+    cell values[AUK_FIELDS];
     for (unsigned i = 0; i < s->spec.schema.count; i++) types[i] = s->spec.schema.fields[i].type;
     for (uint64_t i = 0; i < rows; i++) {
         record_row *row = NULL;
-        teal_status rc = s->kind == R_PACK ? r_sequential(f, &row) : r_read(s->file->fd, &offset, &row);
-        if (!rc && row->serial != i) rc = TEAL_CORRUPT;
+        auk_status rc = s->kind == R_PACK ? r_sequential(f, &row) : r_read(s->file->fd, &offset, &row);
+        if (!rc && row->serial != i) rc = AUK_CORRUPT;
         if (!rc) rc = r_decode(row, types, (int)s->spec.schema.count, values);
         /* Native packed text retains its existing NUL-free contract. */
         for (unsigned j = 0; !rc && j < s->spec.schema.count; ++j)
-            if (types[j].id == TEAL_TEXT && !values[j].is_null && memchr(values[j].as.text, 0, values[j].length))
-                rc = TEAL_CORRUPT;
+            if (types[j].id == AUK_TEXT && !values[j].is_null && memchr(values[j].as.text, 0, values[j].length))
+                rc = AUK_CORRUPT;
         if (!rc) rc = emit(ctx, values);
         free(row);
         if (rc) return rc;
     }
-    if (s->kind == R_PACK) return fgetc(f) == EOF && !ferror(f) ? TEAL_OK : TEAL_CORRUPT;
+    if (s->kind == R_PACK) return fgetc(f) == EOF && !ferror(f) ? AUK_OK : AUK_CORRUPT;
     char extra;
-    return pread(s->file->fd, &extra, 1, (off_t)offset) == 0 ? TEAL_OK : TEAL_CORRUPT;
+    return pread(s->file->fd, &extra, 1, (off_t)offset) == 0 ? AUK_OK : AUK_CORRUPT;
 }
 typedef struct {
     visitor emit;
     void *context;
     const scan_filter *filter;
 } pair_scan;
-static teal_status segment(void *state, const teal_table *t) {
+static auk_status segment(void *state, const auk_table *t) {
     pair_scan *scan = state;
     return scan_pair(t, scan->emit, scan->context, scan->filter);
 }
-teal_status r_scan(const source *s, visitor emit, void *ctx, teal_error *e, const scan_filter *filter) {
+auk_status r_scan(const source *s, visitor emit, void *ctx, auk_error *e, const scan_filter *filter) {
     if (s->kind == R_DB) {
         pair_scan scan = {emit, ctx, filter};
-        return teal_visit_reader(s->reader, segment, &scan);
+        return auk_visit_reader(s->reader, segment, &scan);
     }
     if (s->kind == R_MEMORY) return scan_pair(s->table, emit, ctx, filter);
     if (s->kind == R_STORED) return s->scan_columns(s->store, emit, ctx, filter);
     if (s->kind == R_ARROW) return r_scan_arrow(s, emit, ctx);
     if (s->kind == R_STREAM) return scan_records(NULL, s, emit, ctx);
     if (s->kind == R_PARQUET) {
-        teal_schema expected = s->spec.schema;
+        auk_schema expected = s->spec.schema;
         return r_parquet(s->path, &expected, emit, ctx);
     }
     FILE *f = fopen(s->path, "rb");
-    if (!f) return TEAL_IO;
+    if (!f) return AUK_IO;
     csv r = {0};
-    teal_status rc =
+    auk_status rc =
         s->kind == R_PACK ? scan_records(f, s, emit, ctx) : csv_scan(f, &s->spec.schema, emit, ctx, &r, e);
     free(r.input);
     free(r.buf);
-    if (fclose(f) && !rc) rc = TEAL_IO;
+    if (fclose(f) && !rc) rc = AUK_IO;
     return rc;
 }
 typedef struct {
     const source *s;
     FILE *f;
-    dtype types[TEAL_FIELDS];
+    dtype types[AUK_FIELDS];
     uint64_t n;
-    teal_error *e;
+    auk_error *e;
 } writer;
-static teal_status pack_one(void *state, const cell *v) {
+static auk_status pack_one(void *state, const cell *v) {
     writer *w = state;
     record_row *row = NULL;
     TRY(r_encode(v, w->types, (int)w->s->spec.schema.count, w->n++, &row));
-    teal_status rc = r_write(w->f, row);
+    auk_status rc = r_write(w->f, row);
     free(row);
     return rc;
 }
-static teal_status write_pack(FILE *f, void *arg) {
+static auk_status write_pack(FILE *f, void *arg) {
     writer *w = arg;
     w->f = f;
     pack_header h = {0};
-    memcpy(h.magic, "TEALPK01", 8);
+    memcpy(h.magic, "AUK_PK01", 8);
     h.schema = w->s->spec.schema;
-    if (fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return TEAL_IO;
+    if (fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return AUK_IO;
     for (unsigned i = 0; i < h.schema.count; i++) w->types[i] = h.schema.fields[i].type;
     TRY(r_scan(w->s, pack_one, w, w->e, NULL));
     h.rows = w->n;
-    h.crc = teal_crc32((uint8_t *)&h, offsetof(pack_header, crc));
-    if (fseek(f, 0, SEEK_SET) || fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return TEAL_IO;
-    return TEAL_OK;
+    h.crc = auk_crc32((uint8_t *)&h, offsetof(pack_header, crc));
+    if (fseek(f, 0, SEEK_SET) || fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return AUK_IO;
+    return AUK_OK;
 }
-teal_status teal_catalog_pack(const teal_catalog *c, const char *name, const char *path, teal_error *error) {
-    if (error) *error = (teal_error){0};
+auk_status auk_catalog_pack(const auk_catalog *c, const char *name, const char *path, auk_error *error) {
+    if (error) *error = (auk_error){0};
     source *s = r_find(c, name);
-    if (!s) return TEAL_BINDING;
+    if (!s) return AUK_BINDING;
     writer w = {.s = s, .e = error};
     return r_publish(path, write_pack, &w);
 }

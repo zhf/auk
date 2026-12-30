@@ -22,7 +22,7 @@ static void init_crc(void) {
     }
 }
 
-uint32_t teal_crc32(const uint8_t *p, size_t n) {
+uint32_t auk_crc32(const uint8_t *p, size_t n) {
     pthread_once(&initialized, init_crc);
     uint32_t c = UINT32_MAX;
     while (n >= 8) {

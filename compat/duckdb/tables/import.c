@@ -2,13 +2,13 @@
 
 typedef struct {
     column_store *store;
-    uint8_t columns[TEAL_FIELDS];
+    uint8_t columns[AUK_FIELDS];
     bool identity, bulk;
 } import_target;
 
-static teal_status import_row(void *ctx, const cell *v) {
+static auk_status import_row(void *ctx, const cell *v) {
     import_target *load = ctx;
-    cell row[TEAL_FIELDS];
+    cell row[AUK_FIELDS];
     if (!load->identity) {
         for (int j = 0; j < load->store->width; j++) row[j] = v[load->columns[j]];
         v = row;
@@ -19,15 +19,15 @@ static teal_status import_row(void *ctx, const cell *v) {
 /* Sampling affects representation only. All input fields, including those
  * dropped by a projection, still pass through the same typed CSV reader. */
 typedef struct {
-    const teal_schema *schema;
-    uint64_t seen[TEAL_FIELDS][16];
-    unsigned occupied[TEAL_FIELDS];
+    const auk_schema *schema;
+    uint64_t seen[AUK_FIELDS][16];
+    unsigned occupied[AUK_FIELDS];
 } sample;
 
-static teal_status observe(void *ctx, const cell *row) {
+static auk_status observe(void *ctx, const cell *row) {
     sample *s = ctx;
     for (unsigned j = 0; j < s->schema->count; j++) {
-        if (s->schema->fields[j].type.id != TEAL_TEXT || row[j].is_null) continue;
+        if (s->schema->fields[j].type.id != AUK_TEXT || row[j].is_null) continue;
         uint32_t h = 2166136261u;
         for (size_t k = 0; k < row[j].length; k++) h = (h ^ (unsigned char)row[j].as.text[k]) * 16777619u;
         uint64_t *slot = &s->seen[j][(h >> 6) & 15];
@@ -35,7 +35,7 @@ static teal_status observe(void *ctx, const cell *row) {
         s->occupied[j] += !(*slot & bit);
         *slot |= bit;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 typedef struct {
@@ -44,7 +44,7 @@ typedef struct {
     uint32_t *map;
     import_target load;
     workspace work;
-    teal_status rc;
+    auk_status rc;
 } partition;
 static void *read_part(void *arg) {
     partition *p = arg;
@@ -197,12 +197,12 @@ done:
     return ok;
 }
 
-teal_status dc_import(column_store *store, const source *file, const teal_program *p, teal_error *e) {
+auk_status dc_import(column_store *store, const source *file, const auk_program *p, auk_error *e) {
     import_target target = {.store = store, .identity = true};
     for (int i = 0; i < store->width; i++) {
         target.columns[i] = (uint8_t)p->code[p->steps[0].values[i]].val;
         target.identity &= target.columns[i] == i;
     }
-    if (bulk_import(file, &target)) return TEAL_OK;
+    if (bulk_import(file, &target)) return AUK_OK;
     return r_scan(file, import_row, &target, e, NULL);
 }

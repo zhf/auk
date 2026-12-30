@@ -38,9 +38,9 @@ static int cmp(const void *x, const void *y) {
 static void sorted(size_t budget) {
     workspace w = {.max = budget, .spill = true};
     row_store s = {.work = &w, .width = 3, .keys = 2, .limit = UINT64_MAX};
-    s.types[0] = KIND(TEAL_BIGINT);
-    s.types[1] = KIND(TEAL_DOUBLE);
-    s.types[2] = KIND(TEAL_BIGINT);
+    s.types[0] = KIND(AUK_BIGINT);
+    s.types[1] = KIND(AUK_DOUBLE);
+    s.types[2] = KIND(AUK_BIGINT);
     s.key[0] = (sort_key){.index = 0, .desc = 1, .first = 1};
     s.key[1] = (sort_key){.index = 1};
     for (int i = 0; i < N; i++) {
@@ -76,7 +76,7 @@ static void sorted(size_t budget) {
 static void wide(void) {
     workspace w = {.max = 16384, .spill = true};
     row_store s = {.work = &w, .width = 1, .keys = 1, .limit = UINT64_MAX};
-    s.types[0] = KIND(TEAL_TEXT);
+    s.types[0] = KIND(AUK_TEXT);
     char text[12001];
     memset(text, 'a', sizeof(text));
     for (int i = 0; i < 71; i++) {
@@ -101,7 +101,7 @@ static void wide(void) {
 static void damaged(int mode) {
     workspace w = {.max = 512, .spill = true};
     row_store s = {.work = &w, .width = 1, .keys = 1, .limit = UINT64_MAX};
-    s.types[0] = KIND(TEAL_BIGINT);
+    s.types[0] = KIND(AUK_BIGINT);
     for (int i = 0; i < 25; i++) {
         cell v = {.as.i = i};
         CHECK(!r_store_add(&s, &v));
@@ -114,20 +114,20 @@ static void damaged(int mode) {
         CHECK(!r_finish(&s));
     if (mode == 1) {
         uint64_t n = UINT64_MAX;
-        CHECK(!teal_write_at(s.file->fd, sizeof(n), (const uint8_t *)&n, sizeof(n)));
+        CHECK(!auk_write_at(s.file->fd, sizeof(n), (const uint8_t *)&n, sizeof(n)));
     } else {
         uint8_t bad = 1;
-        CHECK(!teal_write_at(s.file->fd, s.file->length - 1, &bad, 1));
+        CHECK(!auk_write_at(s.file->fd, s.file->length - 1, &bad, 1));
     }
     if (mode == 2) {
         row_iter it = {.store = &s};
         const cell *row;
         for (int i = 0; i < 24; i++)
             CHECK(!r_next(&it, &row) && row);
-        CHECK(r_next(&it, &row) == TEAL_CORRUPT);
+        CHECK(r_next(&it, &row) == AUK_CORRUPT);
         r_end_iter(&it);
     } else
-        CHECK(r_finish(&s) == TEAL_CORRUPT);
+        CHECK(r_finish(&s) == AUK_CORRUPT);
     r_clean(&s);
     CHECK(!w.used);
 }
@@ -137,6 +137,6 @@ int main(void) {
     wide();
     for (int i = 0; i < 3; i++)
         damaged(i);
-    printf("Teal external sort passed (%u assertions)\n", checks);
+    printf("Auk external sort passed (%u assertions)\n", checks);
     return 0;
 }

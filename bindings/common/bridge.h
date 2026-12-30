@@ -1,36 +1,36 @@
-#ifndef TEAL_BRIDGE_H
-#define TEAL_BRIDGE_H
+#ifndef AUK_BRIDGE_H
+#define AUK_BRIDGE_H
 #include <duckdb.h>
 
-enum { TB_MAX_ARGS = 32, TB_MESSAGE = 512 };
-typedef enum { TB_CLOSED, TB_DATABASE, TB_CONNECTION, TB_STATEMENT, TB_RESULT } tb_kind;
+enum { AUK_BRIDGE_MAX_ARGS = 32, AUK_BRIDGE_MESSAGE = 512 };
+typedef enum { AUK_BRIDGE_CLOSED, AUK_BRIDGE_DATABASE, AUK_BRIDGE_CONNECTION, AUK_BRIDGE_STATEMENT, AUK_BRIDGE_RESULT } auk_bridge_kind;
 typedef struct {
-    tb_kind kind;
+    auk_bridge_kind kind;
     union {
         duckdb_database db;
         duckdb_connection conn;
         duckdb_prepared_statement stmt;
         duckdb_result result;
     } as;
-} tb_handle;
+} auk_bridge_handle;
 typedef struct {
     char *name, *value;
     char tag;
-} tb_argument;
+} auk_bridge_argument;
 typedef struct {
-    tb_handle *parent;
+    auk_bridge_handle *parent;
     char *op, *text;
     size_t count;
-    tb_argument args[TB_MAX_ARGS];
+    auk_bridge_argument args[AUK_BRIDGE_MAX_ARGS];
     int error;
-    char message[TB_MESSAGE];
-} tb_request;
+    char message[AUK_BRIDGE_MESSAGE];
+} auk_bridge_request;
 
 /* Request strings are owned, including the copies of application parameters.
  * Workers use only these bytes and retained handles. */
-void tb_clear(tb_request *);
-tb_handle *tb_run(tb_request *);
-void tb_close(tb_handle *);
-void tb_free(tb_handle *);
-const char *tb_type(duckdb_result *, idx_t, char *);
+void auk_bridge_clear(auk_bridge_request *);
+auk_bridge_handle *auk_bridge_run(auk_bridge_request *);
+void auk_bridge_close(auk_bridge_handle *);
+void auk_bridge_free(auk_bridge_handle *);
+const char *auk_bridge_type(duckdb_result *, idx_t, char *);
 #endif

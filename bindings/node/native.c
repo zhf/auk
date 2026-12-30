@@ -10,19 +10,19 @@ typedef struct {
     napi_async_work work;
     napi_deferred deferred;
     napi_ref hold;
-    tb_request request;
-    tb_handle *out;
+    auk_bridge_request request;
+    auk_bridge_handle *out;
 } job;
 
-static const napi_type_tag handle_tag = {0xef1cb2b795c80072ULL, 0x7465616c62720100ULL};
+static const napi_type_tag handle_tag = {0xef1cb2b795c80072ULL, 0x61756b6462720100ULL};
 
 static void release(napi_env env, void *data, void *hint) {
     (void)env;
     (void)hint;
-    tb_free(data);
+    auk_bridge_free(data);
 }
 
-static tb_handle *handle(napi_env env, napi_value value) {
+static auk_bridge_handle *handle(napi_env env, napi_value value) {
     bool valid = false;
     void *p;
     if (napi_check_object_type_tag(env, value, &handle_tag, &valid) != napi_ok || !valid ||
@@ -52,13 +52,13 @@ static napi_value str(napi_env env, const char *s) {
 static void worker(napi_env env, void *data) {
     (void)env;
     job *j = data;
-    j->out = tb_run(&j->request);
+    j->out = auk_bridge_run(&j->request);
 }
 
 static void cleanup(napi_env env, job *j) {
     if (j->work) napi_delete_async_work(env, j->work);
     if (j->hold) napi_delete_reference(env, j->hold);
-    tb_clear(&j->request);
+    auk_bridge_clear(&j->request);
     free(j);
 }
 
@@ -74,7 +74,7 @@ static void complete(napi_env env, napi_status status, void *data) {
     }
     if (value) napi_resolve_deferred(env, j->deferred, value);
     else {
-        tb_free(j->out);
+        auk_bridge_free(j->out);
         const char *text = j->request.error ? j->request.message : "native work interrupted";
         napi_value err, code;
         if (napi_create_error(env, NULL, str(env, text), &err) == napi_ok) {
@@ -94,11 +94,11 @@ static napi_value request(napi_env env, napi_callback_info info) {
         napi_throw_error(env, NULL, "out of memory");
         return NULL;
     }
-    tb_request *r = &j->request;
+    auk_bridge_request *r = &j->request;
     uint32_t count;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 4 ||
         !(r->op = copy(env, args[0])) || !(r->text = copy(env, args[2])) ||
-        napi_get_array_length(env, args[3], &count) != napi_ok || count > TB_MAX_ARGS)
+        napi_get_array_length(env, args[3], &count) != napi_ok || count > AUK_BRIDGE_MAX_ARGS)
         goto fail;
     if (strcmp(r->op, "open")) {
         r->parent = handle(env, args[1]);
@@ -106,7 +106,7 @@ static napi_value request(napi_env env, napi_callback_info info) {
     }
     r->count = count;
     for (uint32_t i = 0; i < count; ++i) {
-        tb_argument *a = r->args + i;
+        auk_bridge_argument *a = r->args + i;
         napi_value entry, key, tag, val;
         char type[2];
         size_t n;
@@ -118,7 +118,7 @@ static napi_value request(napi_env env, napi_callback_info info) {
             goto fail;
         a->tag = type[0];
     }
-    if (napi_create_async_work(env, NULL, str(env, "tealdb"), worker, complete, j, &j->work) != napi_ok ||
+    if (napi_create_async_work(env, NULL, str(env, "aukdb"), worker, complete, j, &j->work) != napi_ok ||
         napi_create_promise(env, &j->deferred, &promise) != napi_ok ||
         napi_queue_async_work(env, j->work) != napi_ok)
         goto fail;
@@ -170,8 +170,8 @@ static napi_value read_result(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3], out;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || !(argc == 1 || argc == 3)) goto fail;
-    tb_handle *h = handle(env, args[0]);
-    if (!h || h->kind != TB_RESULT) goto fail;
+    auk_bridge_handle *h = handle(env, args[0]);
+    if (!h || h->kind != AUK_BRIDGE_RESULT) goto fail;
     duckdb_result *r = &h->as.result;
     idx_t cols = duckdb_column_count(r), rows = duckdb_row_count(r);
     if (argc == 1) {
@@ -182,7 +182,7 @@ static napi_value read_result(napi_env env, napi_callback_info info) {
             goto fail;
         for (uint32_t i = 0; i < cols; ++i) {
             char buf[32];
-            const char *type = tb_type(r, i, buf);
+            const char *type = auk_bridge_type(r, i, buf);
             if (!type || napi_set_element(env, names, i, str(env, duckdb_column_name(r, i))) != napi_ok ||
                 napi_set_element(env, types, i, str(env, type)) != napi_ok)
                 goto fail;
@@ -217,7 +217,7 @@ static napi_value read_result(napi_env env, napi_callback_info info) {
     }
     return out;
 fail:
-    napi_throw_error(env, NULL, "unable to read Teal result");
+    napi_throw_error(env, NULL, "unable to read Auk result");
     return NULL;
 }
 

@@ -54,15 +54,15 @@ static void release_index(const dc_dictionary *d, workspace *w) {
     free(d->words);
 }
 
-static teal_status grow(dc_dictionary *d, const dc_dictionary *saved, workspace *w) {
+static auk_status grow(dc_dictionary *d, const dc_dictionary *saved, workspace *w) {
     /* Preserve the original index until commit. Intermediate copies can
      * be freed immediately. Payloads keep their addresses across a resize. */
-    if (d->capacity > UINT32_MAX / 2) return TEAL_RESOURCE_LIMIT;
+    if (d->capacity > UINT32_MAX / 2) return AUK_RESOURCE_LIMIT;
     size_t cap = d->capacity ? d->capacity * 2 : 16;
     size_t bytes = index_bytes(cap);
-    if (bytes > r_available(w)) return TEAL_RESOURCE_LIMIT;
+    if (bytes > r_available(w)) return AUK_RESOURCE_LIMIT;
     dc_word *words = malloc(bytes);
-    if (!words) return TEAL_NO_MEMORY;
+    if (!words) return AUK_NO_MEMORY;
     r_charge(w, bytes);
     size_t prefix = cap < DC_WORDS ? cap : DC_WORDS;
     dc_page *pages = (dc_page *)(words + prefix);
@@ -77,7 +77,7 @@ static teal_status grow(dc_dictionary *d, const dc_dictionary *saved, workspace 
     d->pages = pages;
     d->slots = (uint32_t *)(pages + (cap - prefix) / DC_WORDS);
     rebuild(d);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Sealing is optional. The original page stays intact if the temporary
@@ -109,14 +109,14 @@ static void seal(dc_page *p, workspace *w) {
     *p = (dc_page){data, (uint32_t)size, stride};
 }
 
-teal_status dc_intern(dc_dictionary *d, const dc_dictionary *saved, workspace *w, cell v, uint32_t *code) {
+auk_status dc_intern(dc_dictionary *d, const dc_dictionary *saved, workspace *w, cell v, uint32_t *code) {
     uint32_t hash = text_hash(v);
     size_t slot = 0;
     if (d->count) {
         slot = slot_for(d, v, hash);
         if (d->slots[slot]) {
             *code = d->slots[slot];
-            return TEAL_OK;
+            return AUK_OK;
         }
     }
     if (d->count == d->capacity) {
@@ -127,14 +127,14 @@ teal_status dc_intern(dc_dictionary *d, const dc_dictionary *saved, workspace *w
     size_t offset = d->count % DC_WORDS;
     dc_page *page = d->count < DC_WORDS ? NULL : d->pages + d->count / DC_WORDS - 1;
     size_t extra = page && !offset ? DC_WORDS * sizeof(dc_word) : 0;
-    if (extra + bytes > r_available(w)) return TEAL_RESOURCE_LIMIT;
+    if (extra + bytes > r_available(w)) return AUK_RESOURCE_LIMIT;
     char *copy = dc_copy(v.as.text, v.length);
-    if (!copy) return TEAL_NO_MEMORY;
+    if (!copy) return AUK_NO_MEMORY;
     if (extra) {
         void *data = malloc(extra);
         if (!data) {
             free(copy);
-            return TEAL_NO_MEMORY;
+            return AUK_NO_MEMORY;
         }
         *page = (dc_page){.data = data};
     }
@@ -144,7 +144,7 @@ teal_status dc_intern(dc_dictionary *d, const dc_dictionary *saved, workspace *w
     *code = d->slots[slot] = (uint32_t)++d->count;
     /* A page containing committed values must remain reversible. */
     if (page && offset + 1 == DC_WORDS && (!saved || saved->count <= d->count - DC_WORDS)) seal(page, w);
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 void dc_end_words(dc_dictionary *d, const dc_dictionary *saved, workspace *w, bool commit) {

@@ -4,10 +4,10 @@
 #include "api_client.h"
 #include <string.h>
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 4
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 4
 #endif
-enum { ROWS = 65536, LABELS = 64, WARMUPS = 1, CALLS = TEAL_API_CALLS };
+enum { ROWS = 65536, LABELS = 64, WARMUPS = 1, CALLS = AUK_API_CALLS };
 _Static_assert(CALLS > 0 && CALLS <= 10000, "invalid number of batches");
 
 typedef struct {

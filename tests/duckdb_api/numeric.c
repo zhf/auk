@@ -66,19 +66,19 @@ static void compare(duckdb_connection c, const char *sql, bool direct, size_t bu
     dc_statement *stmt = dc_stmt(h);
     duckdb_result results[2] = {0};
     for (int j = 0; j < 2; j++) {
-        teal_run_options opt = {.max_bytes = j ? 0 : budget, .no_prune = j != 0};
+        auk_run_options opt = {.max_bytes = j ? 0 : budget, .no_prune = j != 0};
         column_sink sink = {.stmt = stmt};
-        teal_output *out = NULL;
-        teal_status rc = r_run_into(stmt->db->catalog, stmt->program, NULL, 0, &opt, &out, NULL, &sink);
+        auk_output *out = NULL;
+        auk_status rc = r_run_into(stmt->db->catalog, stmt->program, NULL, 0, &opt, &out, NULL, &sink);
         if (rc)
-            fprintf(stderr, "mode %d: %s\n", j, teal_status_string(rc));
+            fprintf(stderr, "mode %d: %s\n", j, auk_status_string(rc));
         CHECK(!rc);
         CHECK((sink.result.internal_data != NULL) == (!j && direct));
         if (sink.result.internal_data)
             results[j] = sink.result;
         else
             CHECK(!dc_result(results + j, stmt, out, 0));
-        teal_output_destroy(out);
+        auk_output_destroy(out);
     }
     duckdb_destroy_prepare(&h);
     duckdb_result *a = results, *b = results + 1;
@@ -268,6 +268,6 @@ int main(void) {
     CHECK(coefficients[0] == -60 * 15);
     CHECK(values[0] == -54 / 8.0 + 1.25);
     duckdb_destroy_data_chunk(&chunk);
-    printf("Teal numeric and result tests passed (%u assertions)\n", checks);
+    printf("Auk numeric and result tests passed (%u assertions)\n", checks);
     return 0;
 }

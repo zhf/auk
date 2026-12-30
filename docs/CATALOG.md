@@ -1,15 +1,15 @@
 # Named tables and saved plans
 
-The developer preview exposes a catalog through [teal_catalog.h](../include/teal_catalog.h) and the CLI. Use `--table` to register named inputs or omit input options for scalar SQL. Existing `--input` and `--lookup` queries keep the [range and SQL contract](../tests/SQL.md) and their dialect flags.
+The developer preview exposes a catalog through [auk_catalog.h](../include/auk_catalog.h) and the CLI. Use `--table` to register named inputs or omit input options for scalar SQL. Existing `--input` and `--lookup` queries keep the [range and SQL contract](../tests/SQL.md) and their dialect flags.
 
 ## Scalar queries and profiles
 
-A SELECT without FROM starts with one implicit row. It scans no physical columns. WHERE can discard that row. A scalar aggregate over the resulting empty input still returns one row. Use an empty `teal_catalog` for the same behavior in C.
+A SELECT without FROM starts with one implicit row. It scans no physical columns. WHERE can discard that row. A scalar aggregate over the resulting empty input still returns one row. Use an empty `auk_catalog` for the same behavior in C.
 
 ```sh
-./build/teal query --sql 'SELECT 42 AS n, n+1 AS successor' --header
-./build/teal query --sql 'SELECT COUNT(*), SUM(2) WHERE FALSE'
-./build/teal query --dialect duckdb --sql 'SELECT ?, NULL IS DISTINCT FROM 5' --bind integer:7
+./build/auk query --sql 'SELECT 42 AS n, n+1 AS successor' --header
+./build/auk query --sql 'SELECT COUNT(*), SUM(2) WHERE FALSE'
+./build/auk query --dialect duckdb --sql 'SELECT ?, NULL IS DISTINCT FROM 5' --bind integer:7
 ```
 
 The last two queries print `0,NULL` and `7,true`. A table-free projection can reuse an earlier alias. A bare `*` needs a table. Table-free SELECTs work inside CTEs, unions and saved plans.
@@ -25,16 +25,16 @@ The last two queries print `0,NULL` and `7,true`. A table-free projection can re
 
 Both profiles accept `CAST(value AS type)` and postfix `value::type` for supported conversions. Numeric operations use checked bounds. `YEAR` and `EXTRACT(YEAR FROM ...)` use the UTC date. Timestamps cast to VARCHAR use a space separator with unnecessary trailing fractional zeros removed. Normal timestamp output keeps the UTC form. The DuckDB profile accepts `==`, integer operands for Boolean logic and SQL timestamp literals with an omitted seconds field. It rejects chained comparisons and reports a conversion failure when narrowing a wide sum outside BIGINT.
 
-Use `--null-order first` or `--null-order last` to set the default for ORDER BY. An explicit `NULLS FIRST` or `NULLS LAST` takes precedence on each key. By default, dividing by zero is an error. `--null-on-division-by-zero` returns NULL for division or remainder by zero. Teal accepts finite FLOAT and DOUBLE values only and does not implement all DuckDB floating-point or cast semantics.
+Use `--null-order first` or `--null-order last` to set the default for ORDER BY. An explicit `NULLS FIRST` or `NULLS LAST` takes precedence on each key. By default, dividing by zero is an error. `--null-on-division-by-zero` returns NULL for division or remainder by zero. Auk accepts finite FLOAT and DOUBLE values only and does not implement all DuckDB floating-point or cast semantics.
 
-In C, `teal_compile` uses native defaults. Initialize a `teal_compile_options` struct to zero and choose `dialect`, `nulls_first`, `allow_non_integer_order` and `null_on_division_by_zero` as needed. Pass it to `teal_compile_ex`. The runtime reads the resolved decisions from each program. Inspect the returned `teal_status` and `teal_error`. `teal_catalog_error_class` supplies a diagnostic category including parser, binder, catalog, conversion and range errors.
+In C, `auk_compile` uses native defaults. Initialize a `auk_compile_options` struct to zero and choose `dialect`, `nulls_first`, `allow_non_integer_order` and `null_on_division_by_zero` as needed. Pass it to `auk_compile_ex`. The runtime reads the resolved decisions from each program. Inspect the returned `auk_status` and `auk_error`. `auk_catalog_error_class` supplies a diagnostic category including parser, binder, catalog, conversion and range errors.
 
 ```sh
 dir=$(mktemp -d)
-./build/teal compile --dialect duckdb --param bigint \
+./build/auk compile --dialect duckdb --param bigint \
   --sql 'WITH amounts AS (SELECT ? AS v UNION ALL SELECT 1) SELECT SUM(v), MIN(v) FROM amounts' \
   --output "$dir/total.plan"
-./build/teal-runtime run --plan "$dir/total.plan" --bind 9223372036854775807
+./build/auk-runtime run --plan "$dir/total.plan" --bind 9223372036854775807
 ```
 
 This prints `9223372036854775808,1`. Use `::BIGINT` on the sum to require a signed 64-bit result. The explicit conversion fails on this input. The [compatibility guide](COMPATIBILITY.md#sql-coverage) covers SQL behavior. Use the native API or the optional [DuckDB C adapter](../compat/duckdb/README.md). The adapter has [separate client tests](../tests/duckdb_api/compare.py).
@@ -44,7 +44,7 @@ This prints `9223372036854775808,1`. Use `::BIGINT` on the sum to require a sign
 From the project root, run `make doctor`, then `make all runtime`. In a full release archive the two executables are already in `bin/`. Substitute `./bin/` for `./build/` in these examples.
 
 ```sh
-./build/teal query \
+./build/auk query \
   --table sales=examples/sales.csv --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' \
   --table stores=examples/stores.csv --schema stores=bigint,text \
   --sql "$(cat examples/revenue.sql)" --bind date:2026-01-01 --header
@@ -67,11 +67,11 @@ Each `--table NAME=PATH` registers one table. Names and aliases compare case-ins
 | --- | --- |
 | CSV | Supply `--schema NAME=TYPE,...` in header order. Without a list all fields default to BIGINT. Each execution reopens the path, verifies the header and validates all rows. |
 | `.parquet` | The flat file schema supplies names, types and nullability. The reader rechecks the schema and decodes one row group at a time. |
-| `.teal` | The [format-1 or format-2 database](STORAGE.md) supplies `event_id` and `amount`. Registration holds the exclusive file lock and verified manifest through catalog destruction. Execution decodes one physical segment at a time. |
-| `.tpack` | An immutable, checksummed snapshot of a named table's schema and rows. Execution validates each record while streaming. A new file can replace the input between executions if it has the same schema. |
-| `teal_catalog_table` | Borrow a range-engine table or a pinned native snapshot table. Release the catalog before releasing the underlying table. |
-| `teal_catalog_arrow` | Borrow one flat Arrow record batch. Keep the array and backing buffers unchanged and alive until catalog destruction. Teal copies field names and descriptors at registration. |
-| `teal_catalog_stream` | Read a stream into a private temporary file. Teal releases each incoming batch. The caller releases the stream. This table supports repeated scans. |
+| `.auk` | The [format-1 or format-2 database](STORAGE.md) supplies `event_id` and `amount`. Registration holds the exclusive file lock and verified manifest through catalog destruction. Execution decodes one physical segment at a time. |
+| `.aukpack` | An immutable, checksummed snapshot of a named table's schema and rows. Execution validates each record while streaming. A new file can replace the input between executions if it has the same schema. |
+| `auk_catalog_table` | Borrow a range-engine table or a pinned native snapshot table. Release the catalog before releasing the underlying table. |
+| `auk_catalog_arrow` | Borrow one flat Arrow record batch. Keep the array and backing buffers unchanged and alive until catalog destruction. Auk copies field names and descriptors at registration. |
+| `auk_catalog_stream` | Read a stream into a private temporary file. Auk releases each incoming batch. The caller releases the stream. This table supports repeated scans. |
 
 The catalog CSV reader processes data in 64 KiB blocks. For records contained in one block it can borrow field spans directly and decode common numeric and ISO date fields as it scans. It validates text in eight-byte groups for ordinary ASCII and checks non-ASCII text with the UTF-8 validator. The general reader handles records split across blocks, escaped quotes and malformed fields. Both paths preserve the difference between an unquoted empty field (NULL) and a quoted empty string.
 
@@ -97,7 +97,7 @@ Each `?` has its own type and position in textual order. For example, `--bind da
 | `timestamptz` | UTC microseconds since 1970-01-01. SQL also accepts `TIMESTAMP WITH TIME ZONE` in casts. |
 | `decimal(p,s)` | Exact signed coefficient with 1 ≤ p ≤ 18 and 0 ≤ s ≤ p. For example `--bind 'decimal(8,2):12.30'` supplies 1,230 hundredths. |
 
-A `teal_datum` holds the coefficient, INTEGER, BIGINT, date, timestamp or Boolean (0 or 1) in `as.i`, a FLOAT or DOUBLE in `as.real` or a text span in `as.text` and `length`. Inspect `is_null` first. Use `teal_dtype_parse` and `teal_datum_parse` to convert arguments. A NULL input pointer creates a typed NULL. HUGEINT uses `as.text` and `length` for a canonical base-10 span from −2¹²⁷ through 2¹²⁷−1. Zero is `0`. Use no leading zeroes, plus sign or negative zero. This keeps the public slot at 16 bytes and avoids a compiler-specific type in the C header. A parsed TEXT or HUGEINT datum borrows the input string. The numeric evaluator uses checked 128-bit arithmetic. Summing HUGEINT fails if an intermediate total exceeds that range.
+A `auk_datum` holds the coefficient, INTEGER, BIGINT, date, timestamp or Boolean (0 or 1) in `as.i`, a FLOAT or DOUBLE in `as.real` or a text span in `as.text` and `length`. Inspect `is_null` first. Use `auk_dtype_parse` and `auk_datum_parse` to convert arguments. A NULL input pointer creates a typed NULL. HUGEINT uses `as.text` and `length` for a canonical base-10 span from −2¹²⁷ through 2¹²⁷−1. Zero is `0`. Use no leading zeroes, plus sign or negative zero. This keeps the public slot at 16 bytes and avoids a compiler-specific type in the C header. A parsed TEXT or HUGEINT datum borrows the input string. The numeric evaluator uses checked 128-bit arithmetic. Summing HUGEINT fails if an intermediate total exceeds that range.
 
 For FLOAT, `as.real` holds a binary32 value widened exactly to binary64. Casts and arithmetic round at binary32 precision unless a DOUBLE operand widens the expression. SUM and AVG return DOUBLE. The C adapter exposes actual four-byte FLOAT vectors.
 
@@ -107,25 +107,25 @@ In native mode decimal literals with a point have the written scale and precisio
 
 ### DuckDB expression types and macros
 
-For `--dialect duckdb`, SQL decimal literals, casts, arithmetic and sums can use up to 38 digits. SUM widens to DECIMAL(38, scale). Precision 19 through 38 uses a canonical base-ten **coefficient** span in `teal_datum.as.text` and `length`, with a separate scale. The typed CLI input grammar and native decimal columns retain their 18-digit limit. The compatibility C library has its own [configuration](../compat/duckdb/README.md#connections-and-tables). The two language bindings enable wider decimal expressions by default.
+For `--dialect duckdb`, SQL decimal literals, casts, arithmetic and sums can use up to 38 digits. SUM widens to DECIMAL(38, scale). Precision 19 through 38 uses a canonical base-ten **coefficient** span in `auk_datum.as.text` and `length`, with a separate scale. The typed CLI input grammar and native decimal columns retain their 18-digit limit. The compatibility C library has its own [configuration](../compat/duckdb/README.md#connections-and-tables). The two language bindings enable wider decimal expressions by default.
 
 The DuckDB profile supports SMALLINT casts, TIME in microseconds, untyped NULL results and AVG(DATE) in Unix nanoseconds. A SQL timestamp literal can use BC notation or a year longer than four digits within the finite microsecond range. Native input files keep the strict calendar contract. Use `typeof(expr)` to inspect the type. Aliases on either branch of a UNION can name a sort key. A correlated expression may refer to a complete computed grouping key.
 
 Use a scalar macro to give a repeated expression a name.
 
 ```sh
-./build/teal query --dialect duckdb --macro 'CREATE MACRO square(x) AS x*x' \
+./build/auk query --dialect duckdb --macro 'CREATE MACRO square(x) AS x*x' \
   --sql 'SELECT square(i+1) FROM range(3) t(i)'
 ```
 
-The full C catalog API accepts the definition through `teal_catalog_macro`. Up to eight scalar macros can each take eight arguments and a body shorter than 2,048 bytes. Expansion uses the caller's typed expressions at compile time. Recursion and SELECT bodies are unsupported. Saved programs contain the expanded instructions. A runtime-only build needs no macro registry or parser. Copy a formatted diagnostic before starting another catalog operation on the same thread.
+The full C catalog API accepts the definition through `auk_catalog_macro`. Up to eight scalar macros can each take eight arguments and a body shorter than 2,048 bytes. Expansion uses the caller's typed expressions at compile time. Recursion and SELECT bodies are unsupported. Saved programs contain the expanded instructions. A runtime-only build needs no macro registry or parser. Copy a formatted diagnostic before starting another catalog operation on the same thread.
 
 ## Integer series
 
 Use `range(stop)`, `range(start, stop)` or `range(start, stop, step)` in FROM. The first form starts at zero, and the default step is one. A range excludes its stop. The same forms of `generate_series` include the stop when the step reaches it. Each yields one BIGINT column named after the function. A table alias and column name can override the default.
 
 ```sh
-./build/teal query --dialect duckdb --sql 'SELECT i, i // 2 AS half FROM generate_series(5,-1,-2) AS t(i)'
+./build/auk query --dialect duckdb --sql 'SELECT i, i // 2 AS half FROM generate_series(5,-1,-2) AS t(i)'
 ```
 
 The bounds can be integer expressions or parameter slots and must fit BIGINT. A NULL bound produces no rows. Zero steps are errors. The generator streams rows to its consumer and can skip directly to an offset for a plain projection. Sorting, grouping and joins can still require workspace. Temporal series and references to preceding FROM columns are unsupported.
@@ -152,7 +152,7 @@ An extra right-only predicate in a LEFT JOIN is applied before unmatched left ro
 
 Both catalog profiles accept inclusive `BETWEEN`, `NOT BETWEEN`, `IN` and `NOT IN` expression lists, `LIKE` and `NOT LIKE`. Membership retains three-valued SQL logic. LIKE is case-sensitive, with `%` matching zero or more characters and `_` matching one UTF-8 code point. No ESCAPE clause is supported. `SUBSTRING(s FROM start FOR length)` and `substr(s, start, length)` use a positive one-based constant start and an optional nonnegative constant length. They count UTF-8 code points. Searched CASE selects the first true arm and evaluates only the selected result.
 
-The DuckDB profile allows arithmetic and comparisons between DECIMAL and DOUBLE using floating-point semantics. For a decimal product whose declared precision would exceed the active coefficient limit, the compiler can remove redundant trailing fractional zeros from literal operands. This can reduce the reported result scale without losing value. An exact product that still exceeds Teal’s coefficient range fails. The [TPC-H runner](../bench/tpch.py) records decimal metadata differences.
+The DuckDB profile allows arithmetic and comparisons between DECIMAL and DOUBLE using floating-point semantics. For a decimal product whose declared precision would exceed the active coefficient limit, the compiler can remove redundant trailing fractional zeros from literal operands. This can reduce the reported result scale without losing value. An exact product that still exceeds Auk’s coefficient range fails. The [TPC-H runner](../bench/tpch.py) records decimal metadata differences.
 
 ## Supported SQL
 
@@ -184,7 +184,7 @@ LIMIT (SELECT 10) OFFSET 0
 ```
 
 - A nested SELECT, nonrecursive WITH or VALUES list can supply a table in FROM or either side of an equality join. Use `AS t(x,y)` to rename columns in the local scope. CTEs also accept a column name list. All VALUES rows must have the same width. A VALUES list uses one stage and consumes expression nodes for its cells.
-- A scalar subquery requires one column. Zero rows produce NULL. Multiple rows produce `TEAL_SQL_ARGUMENT`. The same cardinality rule applies to scalar LIMIT and OFFSET. A NULL subquery bound leaves the limit unbounded or the offset at zero. A negative value is an error. Offset is applied after duplicate removal and sorting, before the requested row count.
+- A scalar subquery requires one column. Zero rows produce NULL. Multiple rows produce `AUK_SQL_ARGUMENT`. The same cardinality rule applies to scalar LIMIT and OFFSET. A NULL subquery bound leaves the limit unbounded or the offset at zero. A negative value is an error. Offset is applied after duplicate removal and sorting, before the requested row count.
 - `EXISTS` checks for any row. `IN` and `NOT IN` accept single-column subqueries. A matching value wins over a NULL candidate. With no match, a nonempty set containing NULL produces NULL, as does a NULL left operand against a nonempty set. An empty set always produces false for IN and true for NOT IN.
 - A scalar, EXISTS or IN subquery can reference columns of its immediate enclosing SELECT. Inner names take precedence, so use table aliases to make correlation explicit. For example, `SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM sales s WHERE s.order_id=o.id)`. FROM subqueries are independent. LATERAL, references across multiple enclosing levels and correlated set operations are unsupported.
 - Independent subqueries can execute on first use or before a parallel resident scan. An integer IN subquery can build a bitmap or hash index over its result, retaining whether it contained NULL. A leading equality on a non-null integer key can use an index on a correlated subquery’s input, including a materialized join. DISTINCT, OFFSET, LIMIT, nullable keys and memory pressure can require ordinary scans. Correlated stages still evaluate the remaining conditions for each qualifying outer row or group. No answers or temporary indexes survive a new execution.
@@ -213,7 +213,7 @@ HAVING stores >= 2
 ORDER BY bucket
 ```
 
-GROUP BY resolves an input field before a same-named select alias. An alias must be a complete grouping term. An ordinal refers to a projected expression. Teal checks bound expression trees, so grouping by `x % 3` allows selecting `(x % 3) + 1`, while selecting the ungrouped `x` fails. HAVING can reference a projected aggregate alias. NULL keys form one group.
+GROUP BY resolves an input field before a same-named select alias. An alias must be a complete grouping term. An ordinal refers to a projected expression. Auk checks bound expression trees, so grouping by `x % 3` allows selecting `(x % 3) + 1`, while selecting the ungrouped `x` fails. HAVING can reference a projected aggregate alias. NULL keys form one group.
 
 Each of COUNT, SUM, AVG, MIN and MAX accepts DISTINCT on one expression. NULLs are ignored. COUNT returns zero for an empty set, while SUM, AVG, MIN and MAX return NULL. The ordinary row executor uses a separate sorted set per DISTINCT argument for COUNT, SUM and AVG, resetting it between groups. MIN and MAX are unaffected by repeated values. `COUNT(DISTINCT *)` and multiple DISTINCT arguments within one aggregate are rejected.
 
@@ -248,19 +248,19 @@ A program can have up to 32 window functions. The combined projected columns, hi
 
 ```sh
 dir=$(mktemp -d)
-./build/teal pack --table sales=examples/sales.csv \
-  --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' --output "$dir/sales.tpack"
-./build/teal pack --table stores=examples/stores.csv \
-  --schema stores=bigint,text --output "$dir/stores.tpack"
-./build/teal compile --table sales="$dir/sales.tpack" --table stores="$dir/stores.tpack" \
+./build/auk pack --table sales=examples/sales.csv \
+  --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' --output "$dir/sales.aukpack"
+./build/auk pack --table stores=examples/stores.csv \
+  --schema stores=bigint,text --output "$dir/stores.aukpack"
+./build/auk compile --table sales="$dir/sales.aukpack" --table stores="$dir/stores.aukpack" \
   --sql "$(cat examples/revenue.sql)" --param date --output "$dir/report.plan"
-./build/teal-runtime run --table sales="$dir/sales.tpack" --table stores="$dir/stores.tpack" \
+./build/auk-runtime run --table sales="$dir/sales.aukpack" --table stores="$dir/stores.aukpack" \
   --plan "$dir/report.plan" --bind date:2026-01-01 --header --spill --memory-limit 512
 ```
 
 The runtime accepts a saved program and table bindings. It contains no SQL parser. The full CLI supports the same `run` command. Use `--param TYPE` once per placeholder during compilation. Both `pack` and `compile` refuse to overwrite a destination. Their writers sync a completed temporary file and atomically link it into place. These artifacts are rebuildable. Retain source data and SQL. Use [native commits](STORAGE.md) for durable batch append and recovery.
 
-`TEALPK01` stores a checksummed schema and row count, followed by length-bounded records with per-record CRCs, sequential ordinals, fixed slots, NULL flags and inline text. New `TEALPLAN` files use version 4 and store typed instructions, schema requirements, execution flags, stage dependencies, grouping expressions, window specifications and join conditions. The loader accepts versions 1 through 3 with their original settings. Use a matching runtime for version 4 plans. Preview.20 adds join kinds and a parent aggregate instruction that older runtimes reject. Recompile older SQL containing FULL, SEMI or ANTI joins or aggregates over enclosing fields. An older compiler could interpret a join keyword as an alias or assign an aggregate to the wrong SELECT. Recompile plans for Parquet INT32 fields previously exposed as BIGINT. A saved plan contains no file paths, machine pointers or SQL source. It encodes runs of zero bytes and literal bytes, and checks the decoded length, layout, version and CRC. Loading validates references, expression arity, types, depth, grouping and schema compatibility. Additional rows can reuse a plan. Renaming, reordering or retyping a referenced table's fields requires recompilation. Treat both formats as experimental little-endian 64-bit layouts. Checksums detect accidental damage and do not authenticate data.
+`AUK_PK01` stores a checksummed schema and row count, followed by length-bounded records with per-record CRCs, sequential ordinals, fixed slots, NULL flags and inline text. New `AUK_PLAN` files use version 4 and store typed instructions, schema requirements, execution flags, stage dependencies, grouping expressions, window specifications and join conditions. The loader accepts versions 1 through 3 with their original settings. Use a matching runtime for version 4 plans. Preview.20 adds join kinds and a parent aggregate instruction that older runtimes reject. Recompile older SQL containing FULL, SEMI or ANTI joins or aggregates over enclosing fields. An older compiler could interpret a join keyword as an alias or assign an aggregate to the wrong SELECT. Recompile plans for Parquet INT32 fields previously exposed as BIGINT. A saved plan contains no file paths, machine pointers or SQL source. It encodes runs of zero bytes and literal bytes, and checks the decoded length, layout, version and CRC. Loading validates references, expression arity, types, depth, grouping and schema compatibility. Additional rows can reuse a plan. Renaming, reordering or retyping a referenced table's fields requires recompilation. Treat both formats as experimental little-endian 64-bit layouts. Checksums detect accidental damage and do not authenticate data.
 
 ## Memory and concurrency
 
@@ -270,40 +270,40 @@ For eligible in-memory reductions the executor uses a hash table to store one re
 
 For ordered, non-DISTINCT output with a positive LIMIT and LIMIT plus OFFSET at most 4,096, the in-memory executor can retain just the best candidates in a bounded heap. It still evaluates later rows for errors. For larger in-memory sorts the executor can merge runs of row pointers when workspace permits. The ordinary heap sort remains available at a smaller budget.
 
-The operator limit excludes the catalog, plans, call stack, transient record and group-key buffers, input decoders, native manifests, fixed I/O windows and exported Arrow buffers. Native database open checks all live payloads once for recovery. A catalog scan reads them again, validating each segment before use. The manifest and largest segment must fit in memory. The original `teal_db_snapshot` API still materializes all blocks. Inspect `teal_catalog_info` for recovery and ignored tail bytes.
+The operator limit excludes the catalog, plans, call stack, transient record and group-key buffers, input decoders, native manifests, fixed I/O windows and exported Arrow buffers. Native database open checks all live payloads once for recovery. A catalog scan reads them again, validating each segment before use. The manifest and largest segment must fit in memory. The original `auk_db_snapshot` API still materializes all blocks. Inspect `auk_catalog_info` for recovery and ignored tail bytes.
 
-A `teal_budget` shares a reservation pool across executions. Set `teal_run_options.shared` and `max_bytes`. Admission reserves the requested amount atomically and returns `TEAL_RESOURCE_LIMIT` if unavailable. Failure or `teal_output_destroy` releases it. Keep the pool alive until the last output closes. Catalog registration is single-threaded. Programs and completed catalogs can serve multiple readers with independent parameters and outputs.
+A `auk_budget` shares a reservation pool across executions. Set `auk_run_options.shared` and `max_bytes`. Admission reserves the requested amount atomically and returns `AUK_RESOURCE_LIMIT` if unavailable. Failure or `auk_output_destroy` releases it. Keep the pool alive until the last output closes. Catalog registration is single-threaded. Programs and completed catalogs can serve multiple readers with independent parameters and outputs.
 
 ### Embedded execution
 
 ```c
-#include "teal_catalog.h"
+#include "auk_catalog.h"
 
-teal_status active_orders(const char *path, teal_output **out) {
-    teal_catalog *catalog = NULL;
-    teal_program *program = NULL;
-    const teal_dtype type = {TEAL_DATE, 0, 0};
-    const teal_datum since = {.as.i = 0};
-    teal_status rc = teal_catalog_create(&catalog);
+auk_status active_orders(const char *path, auk_output **out) {
+    auk_catalog *catalog = NULL;
+    auk_program *program = NULL;
+    const auk_dtype type = {AUK_DATE, 0, 0};
+    const auk_datum since = {.as.i = 0};
+    auk_status rc = auk_catalog_create(&catalog);
     *out = NULL;
-    if (rc == TEAL_OK)
-        rc = teal_catalog_file(catalog, "sales", path, NULL, NULL);
-    if (rc == TEAL_OK)
-        rc = teal_compile(catalog, "SELECT COUNT(*) FROM sales WHERE placed >= ?",
+    if (rc == AUK_OK)
+        rc = auk_catalog_file(catalog, "sales", path, NULL, NULL);
+    if (rc == AUK_OK)
+        rc = auk_compile(catalog, "SELECT COUNT(*) FROM sales WHERE placed >= ?",
                           &type, 1, &program, NULL);
-    if (rc == TEAL_OK)
-        rc = teal_run(catalog, program, &since, 1, NULL, out, NULL);
-    teal_program_destroy(program);
-    teal_catalog_destroy(catalog);
+    if (rc == AUK_OK)
+        rc = auk_run(catalog, program, &since, 1, NULL, out, NULL);
+    auk_program_destroy(program);
+    auk_catalog_destroy(catalog);
     return rc;
 }
 ```
 
-Pass a packed sales table to this example. `teal_output_schema` describes projections. Read with `teal_output_next` until the row pointer is NULL. Copy needed text and rows before advancing. A completed output owns its data independently of the program and catalog. Always call `teal_output_destroy`. Use `teal_program_save` and `teal_program_load` to move preparation to build time.
+Pass a packed sales table to this example. `auk_output_schema` describes projections. Read with `auk_output_next` until the row pointer is NULL. Copy needed text and rows before advancing. A completed output owns its data independently of the program and catalog. Always call `auk_output_destroy`. Use `auk_program_save` and `auk_program_load` to move preparation to build time.
 
 ### Arrow and Parquet
 
-[teal_arrow.h](../include/teal_arrow.h) exposes the Arrow C Data and Stream interfaces. The zero-copy input path borrows flat record batches, including slices. It checks layout and reads validity bits and input buffers without copying columns. It requires trusted buffers of sufficient length. The C ABI carries pointers without buffer sizes. Teal copies retained values into owned query results. `teal_output_arrow` exports remaining rows into one independently owned batch and schema. Release both. `teal_output_stream` takes output ownership on success and returns bounded batches. Release each batch and the stream independently.
+[auk_arrow.h](../include/auk_arrow.h) exposes the Arrow C Data and Stream interfaces. The zero-copy input path borrows flat record batches, including slices. It checks layout and reads validity bits and input buffers without copying columns. It requires trusted buffers of sufficient length. The C ABI carries pointers without buffer sizes. Auk copies retained values into owned query results. `auk_output_arrow` exports remaining rows into one independently owned batch and schema. Release both. `auk_output_stream` takes output ownership on success and returns bounded batches. Release each batch and the stream independently.
 
 Supported Arrow fields are int32, int64, float32, float64, Boolean, UTF-8 with 32-bit offsets, date32, microsecond timestamp with UTC or absent zone and decimal128 through precision 18. TIMESTAMPTZ exports as microseconds with UTC. Existing Arrow timestamp imports map to TIMESTAMP. HUGEINT maps to Arrow decimal128(38,0) in both directions. A signed 128-bit value with 39 digits fails Arrow export explicitly. No dictionary arrays or nullable parent structs. Typed Parquet preserves flat signed INT32 and INT64 widths and accepts DOUBLE, BOOLEAN, annotated UTF-8, DATE, microsecond TIMESTAMP and supported decimals in integer or up to eight fixed bytes. Timezone-free timestamps are interpreted as UTC. Parquet reads all fields, allows uncompressed or Snappy pages and reuses the existing PLAIN, dictionary and validity decoders. Row groups are limited to 16,777,216 rows and 33,554,432 total cells. Large groups and text pools can dominate RSS.
 

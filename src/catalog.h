@@ -1,6 +1,6 @@
-#ifndef TEAL_CATALOG_INTERNAL_H
-#define TEAL_CATALOG_INTERNAL_H
-#include "teal_catalog.h"
+#ifndef AUK_CATALOG_INTERNAL_H
+#define AUK_CATALOG_INTERNAL_H
+#include "auk_catalog.h"
 #include "internal.h"
 #include "file.h"
 #include "input.h"
@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <strings.h>
 
-#define KIND(k) ((teal_dtype){(k), 0, 0})
+#define KIND(k) ((auk_dtype){(k), 0, 0})
 enum {
     R_WORKERS = 16,
     R_TABLES = 16,
@@ -17,16 +17,16 @@ enum {
     R_NODES = 256,
     R_BYTES = 16384,
     R_SOURCE = 32,
-    R_WIDTH = 4 * TEAL_FIELDS,
+    R_WIDTH = 4 * AUK_FIELDS,
     R_WINDOWS = 32,
-    R_KEYS = TEAL_FIELDS,
+    R_KEYS = AUK_FIELDS,
     R_DEPTH = 32
 };
-typedef teal_datum cell;
-typedef teal_dtype dtype;
+typedef auk_datum cell;
+typedef auk_dtype dtype;
 typedef struct {
-    char name[TEAL_NAME];
-    teal_schema schema;
+    char name[AUK_NAME];
+    auk_schema schema;
 } relation;
 typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED } source_kind;
 typedef struct {
@@ -35,7 +35,7 @@ typedef struct {
     int fd;
     uint8_t *bytes;
 } spool;
-typedef teal_status (*visitor)(void *, const cell *);
+typedef auk_status (*visitor)(void *, const cell *);
 typedef struct scan_filter scan_filter;
 struct column_store;
 typedef struct batch_query batch_query;
@@ -43,55 +43,55 @@ typedef struct {
     relation spec;
     source_kind kind;
     char *path;
-    const teal_table *table;
+    const auk_table *table;
     /* Optional in-memory provider. The writer owns the columns and keeps
      * them immutable for the whole execution. */
     struct column_store *store;
-    teal_status (*scan_columns)(const struct column_store *, visitor, void *, const scan_filter *);
-    teal_status (*batch)(const batch_query *, bool *);
+    auk_status (*scan_columns)(const struct column_store *, visitor, void *, const scan_filter *);
+    auk_status (*batch)(const batch_query *, bool *);
     void (*parallel)(unsigned, void *(*)(void *), void *, size_t);
     /* Distinct non-NULL keys in an existing index, zero if unavailable. */
     size_t (*indexed_keys)(const struct column_store *, int);
     const struct ArrowArray *array;
     spool *file;
     uint64_t rows;
-    teal_db *reader;
-    teal_storage_info info;
+    auk_db *reader;
+    auk_storage_info info;
 } source;
 enum { R_MACROS = 8, R_MACRO_ARGS = 8 };
 typedef struct {
-    char name[TEAL_NAME], args[R_MACRO_ARGS][TEAL_NAME], body[2048];
+    char name[AUK_NAME], args[R_MACRO_ARGS][AUK_NAME], body[2048];
     int count;
 } r_macro;
-struct teal_catalog {
+struct auk_catalog {
     int n, macro_count;
     r_macro macros[R_MACROS];
     unsigned workers;
     source entries[R_TABLES];
 };
-void r_remove_source(teal_catalog *catalog, size_t slot);
-source *r_find(const teal_catalog *, const char *);
-teal_status r_register(teal_catalog *, const char *, source *);
+void r_remove_source(auk_catalog *catalog, size_t slot);
+source *r_find(const auk_catalog *, const char *);
+auk_status r_register(auk_catalog *, const char *, source *);
 unsigned r_csv_split(const source *, unsigned, uint64_t *, visitor, void *, size_t);
-teal_status r_csv_range(const source *, uint64_t, uint64_t, visitor, void *);
-teal_status r_scan(const source *, visitor, void *, teal_error *, const scan_filter *);
-teal_status r_parquet(const char *, teal_schema *, visitor, void *);
-teal_status r_scan_arrow(const source *, visitor, void *);
-teal_status r_valid(dtype, cell);
+auk_status r_csv_range(const source *, uint64_t, uint64_t, visitor, void *);
+auk_status r_scan(const source *, visitor, void *, auk_error *, const scan_filter *);
+auk_status r_parquet(const char *, auk_schema *, visitor, void *);
+auk_status r_scan_arrow(const source *, visitor, void *);
+auk_status r_valid(dtype, cell);
 bool r_type(dtype);
 const char *r_type_name(dtype, char *decimal);
 const char *r_detail(const char *, ...);
-teal_status r_check_program(const teal_catalog *, const teal_program *, const char **);
+auk_status r_check_program(const auk_catalog *, const auk_program *, const char **);
 bool r_same(dtype, dtype);
-bool r_schema(const teal_schema *, bool);
-bool r_equal_schema(const teal_schema *, const teal_schema *);
+bool r_schema(const auk_schema *, bool);
+bool r_equal_schema(const auk_schema *, const auk_schema *);
 int64_t r_power(int);
 int r_compare(cell, cell, dtype);
 
 spool *r_temp(void);
 void r_drop(spool *);
-teal_status r_seal(spool *);
-teal_status r_publish(const char *, teal_status (*)(FILE *, void *), void *);
+auk_status r_seal(spool *);
+auk_status r_publish(const char *, auk_status (*)(FILE *, void *), void *);
 
 /* Pointer-free instructions use one-based indices. A stage can reference
  * catalog tables or previous materialized stages, never its own output. */
@@ -150,7 +150,7 @@ typedef enum {
 } opcode;
 
 static inline bool r_compare_int(unsigned op, __int128 x, __int128 y) {
-    return teal_compare((teal_comparison)(op - OP_EQ + CMP_EQ), x, y);
+    return auk_compare((auk_comparison)(op - OP_EQ + CMP_EQ), x, y);
 }
 typedef struct {
     int64_t val;
@@ -169,10 +169,10 @@ typedef struct {
     uint8_t outer, distinct, concat, ngroup, norder, lkey, rkey;
     uint8_t groups[R_KEYS];
     sort_key order[R_KEYS];
-    uint16_t values[TEAL_FIELDS];
+    uint16_t values[AUK_FIELDS];
     uint16_t extra[R_KEYS];
     uint8_t hidden;
-    teal_schema schema;
+    auk_schema schema;
 } stage;
 /* Extensions live after the v2 image. All node and stage references are
  * indices. Each window key is an expression, in partition then order order. */
@@ -193,7 +193,7 @@ typedef struct {
     uint16_t predicate;
     uint8_t nested;
 } join_clause;
-struct teal_program {
+struct auk_program {
     uint32_t tables, stages, params, nodes, bytes, explain;
     relation refs[R_TABLES];
     dtype args[R_PARAMS];
@@ -214,28 +214,28 @@ enum { R_DUCK = 1, R_NULL_DIV = 2, R_WIDE_DECIMAL = 4, R_SCALAR_FIRST = 8, R_DUC
 static inline bool r_agg_op(int op) {
     return (op >= OP_COUNT && op <= OP_AVG) || (op >= OP_FIRST && op <= OP_STDDEV_POP);
 }
-static inline bool r_real(dtype t) { return t.id == TEAL_DOUBLE || t.id == TEAL_FLOAT; }
-static inline bool r_timestamp(dtype t) { return t.id == TEAL_TIMESTAMP || t.id == TEAL_TIMESTAMP_TZ; }
+static inline bool r_real(dtype t) { return t.id == AUK_DOUBLE || t.id == AUK_FLOAT; }
+static inline bool r_timestamp(dtype t) { return t.id == AUK_TIMESTAMP || t.id == AUK_TIMESTAMP_TZ; }
 /* Counted vector and row data can contain a zero byte. Keep validation
  * at native C string and external input boundaries separate. */
-static inline teal_status r_valid_span(dtype t, cell x) {
+static inline auk_status r_valid_span(dtype t, cell x) {
     if (r_timestamp(t) && !x.is_null && r_type(t))
-        return x.as.i > INT64_MIN + 1 && x.as.i < INT64_MAX ? TEAL_OK : TEAL_INPUT;
-    if (t.id == TEAL_TEXT && !x.is_null && r_type(t))
-        return teal_valid_utf8(x.as.text, x.length) ? TEAL_OK : TEAL_INPUT;
+        return x.as.i > INT64_MIN + 1 && x.as.i < INT64_MAX ? AUK_OK : AUK_INPUT;
+    if (t.id == AUK_TEXT && !x.is_null && r_type(t))
+        return auk_valid_utf8(x.as.text, x.length) ? AUK_OK : AUK_INPUT;
     return r_valid(t, x);
 }
-teal_status r_float(double value, cell *out);
-static inline bool r_wide_decimal(dtype t) { return t.id == TEAL_DECIMAL && t.precision > 18; }
+auk_status r_float(double value, cell *out);
+static inline bool r_wide_decimal(dtype t) { return t.id == AUK_DECIMAL && t.precision > 18; }
 static inline __int128 r_pow128(unsigned digits) {
     if (digits <= 18) return r_power((int)digits);
     __int128 e18 = INT64_C(1000000000000000000);
     return digits <= 36 ? e18 * r_power((int)digits - 18) : e18 * e18 * r_power((int)digits - 36);
 }
-static inline bool r_span(dtype t) { return t.id == TEAL_TEXT || t.id == TEAL_HUGEINT || r_wide_decimal(t); }
+static inline bool r_span(dtype t) { return t.id == AUK_TEXT || t.id == AUK_HUGEINT || r_wide_decimal(t); }
 /* Literals borrow program storage. Parameters borrow the current binding.
  * The caller must copy either one before retaining it in a result. */
-static inline cell r_value(const teal_program *p, const cell *args, const ins *n) {
+static inline cell r_value(const auk_program *p, const cell *args, const ins *n) {
     if (n->op == OP_PARAM) return args[n->val];
     cell v = {.as.i = n->val, .is_null = n->missing};
     if (r_span(n->type)) {
@@ -245,13 +245,13 @@ static inline cell r_value(const teal_program *p, const cell *args, const ins *n
     return v;
 }
 static inline bool r_integer(dtype t) {
-    return t.id == TEAL_BIGINT || t.id == TEAL_INTEGER || t.id == TEAL_HUGEINT || t.id == TEAL_SMALLINT;
+    return t.id == AUK_BIGINT || t.id == AUK_INTEGER || t.id == AUK_HUGEINT || t.id == AUK_SMALLINT;
 }
 /* Only side-effect-free integer bounds. Leave negation of parameters and
  * potentially overflowing expressions to the ordinary evaluator. */
 static inline bool r_integer_bound(const ins *code, unsigned id, const cell *args, cell *out) {
     const ins *n = code + id;
-    if (n->type.id != TEAL_BIGINT && n->type.id != TEAL_INTEGER) return false;
+    if (n->type.id != AUK_BIGINT && n->type.id != AUK_INTEGER) return false;
     if (n->op == OP_PARAM) *out = args[n->val];
     else if (n->op == OP_LIT) *out = (cell){.as.i = n->val, .is_null = n->missing};
     else if (n->op == OP_NEG && code[n->a].op == OP_LIT && code[n->a].val >= 0)
@@ -262,18 +262,18 @@ static inline bool r_integer_bound(const ins *code, unsigned id, const cell *arg
 bool r_parse_wide(const char *, size_t, __int128 *);
 __int128 r_wide(cell, dtype);
 void r_wide_cell(__int128, cell *, char *);
-teal_status r_narrow(__int128, dtype, cell *, char *);
-teal_status r_cast(cell, dtype, dtype, cell *, char *, bool);
-const teal_schema *r_fields(const teal_program *, int);
-bool r_same_expr(const teal_program *, unsigned, unsigned);
-teal_status r_values_type(const teal_program *, const stage *, unsigned, dtype *, bool *);
-teal_status r_union_schema(const teal_program *, const stage *, teal_schema *);
-teal_status r_infer(const teal_program *, const stage *, ins *);
-teal_status r_verify(const teal_catalog *, const teal_program *);
-teal_status r_convert(cell, dtype, dtype, cell *, char *);
-teal_status r_eval_op(const teal_program *, const ins *, cell, cell, cell *, char *);
-bool r_aggregate(const teal_program *, const stage *);
-bool r_simple_exists(const teal_catalog *, const teal_program *, const stage *);
+auk_status r_narrow(__int128, dtype, cell *, char *);
+auk_status r_cast(cell, dtype, dtype, cell *, char *, bool);
+const auk_schema *r_fields(const auk_program *, int);
+bool r_same_expr(const auk_program *, unsigned, unsigned);
+auk_status r_values_type(const auk_program *, const stage *, unsigned, dtype *, bool *);
+auk_status r_union_schema(const auk_program *, const stage *, auk_schema *);
+auk_status r_infer(const auk_program *, const stage *, ins *);
+auk_status r_verify(const auk_catalog *, const auk_program *);
+auk_status r_convert(cell, dtype, dtype, cell *, char *);
+auk_status r_eval_op(const auk_program *, const ins *, cell, cell, cell *, char *);
+bool r_aggregate(const auk_program *, const stage *);
+bool r_simple_exists(const auk_catalog *, const auk_program *, const stage *);
 
 typedef struct {
     uint32_t size, crc;
@@ -289,7 +289,7 @@ static inline cell r_cell_at(const record_row *r, int i, dtype t) {
 typedef struct {
     size_t used, peak, max;
     bool spill;
-    teal_run_stats stats;
+    auk_run_stats stats;
 } workspace;
 
 /* Callers check sizes before arithmetic. Transient allocations can set a
@@ -317,9 +317,9 @@ static inline void r_release(workspace *w, void *ptr, size_t bytes) {
 
 /* A single-row expression context for the writable catalog adapter. */
 typedef struct r_projection r_projection;
-teal_status r_projection_open(const teal_catalog *, const teal_program *, const cell *, workspace *, teal_error *,
+auk_status r_projection_open(const auk_catalog *, const auk_program *, const cell *, workspace *, auk_error *,
                               r_projection **);
-teal_status r_project_row(r_projection *, const cell *, const cell *, bool *, cell *);
+auk_status r_project_row(r_projection *, const cell *, const cell *, bool *, cell *);
 void r_projection_close(r_projection *);
 
 typedef struct row_store {
@@ -359,18 +359,18 @@ typedef struct {
     unsigned stride;
 } group_view;
 
-/* Origin = input ordinal * TEAL_FIELDS + source column. Preserve the
+/* Origin = input ordinal * AUK_FIELDS + source column. Preserve the
  * ordinal to distinguish separate occurrences in a self join. */
-enum { R_DERIVED = R_TABLES * TEAL_FIELDS };
+enum { R_DERIVED = R_TABLES * AUK_FIELDS };
 typedef struct {
     const source *tables[R_TABLES];
     const stage *projection; /* Optional expression layer immediately before GROUP BY. */
     uint16_t parent_key[R_TABLES], key[R_TABLES];
-    uint16_t field[R_NODES + 1], slots[2 * TEAL_FIELDS], filters[R_STAGES];
+    uint16_t field[R_NODES + 1], slots[2 * AUK_FIELDS], filters[R_STAGES];
     unsigned count, steps;
 } input_path;
-bool r_input_path(const teal_catalog *, const teal_program *, const stage *, input_path *);
-bool r_share_totals(const teal_catalog *, const teal_program *, const stage *, const group_view *, const stage *,
+bool r_input_path(const auk_catalog *, const auk_program *, const stage *, input_path *);
+bool r_share_totals(const auk_catalog *, const auk_program *, const stage *, const group_view *, const stage *,
                     total *);
 
 typedef struct {
@@ -385,14 +385,14 @@ typedef struct {
     bool ordered;
 } group_map;
 void r_group_reserve(group_map *, row_store *, size_t, size_t);
-teal_status r_count_distinct(group_map *, workspace *, total *, int64_t);
+auk_status r_count_distinct(group_map *, workspace *, total *, int64_t);
 bool r_union_packed(group_map *, size_t, workspace *, const group_map *const *, const size_t *, unsigned, size_t,
                     void (*)(unsigned, void *(*)(void *), void *, size_t));
-teal_status r_merge_distinct(group_map *, workspace *, const group_map *);
-teal_status r_group_merge_row(group_map *, row_store *, const record_row *, uint64_t, total **);
-teal_status r_store_copy(row_store *, const record_row *);
+auk_status r_merge_distinct(group_map *, workspace *, const group_map *);
+auk_status r_group_merge_row(group_map *, row_store *, const record_row *, uint64_t, total **);
+auk_status r_store_copy(row_store *, const record_row *);
 void r_group_drop(group_map *, workspace *);
-teal_status r_group_find(group_map *, row_store *, const cell *, total **);
+auk_status r_group_find(group_map *, row_store *, const cell *, total **);
 /* An optional execution-local index for a correlated equality scan.
  * Its storage is one allocation, never attached to the immutable program. */
 typedef struct {
@@ -413,8 +413,8 @@ static inline bool r_in_bitmap(const correlation *idx, int64_t key) {
 /* A chain of single-use field projections. Each consumer reads the
  * preceding stage's output as its left input. */
 typedef struct input_filter {
-    const teal_program *program;
-    const teal_catalog *catalog;
+    const auk_program *program;
+    const auk_catalog *catalog;
     const cell *args;
     const stage *step;
     const struct input_filter *consumer;
@@ -432,7 +432,7 @@ struct scan_filter {
     workspace *work;
     int64_t value, other;
     int64_t low, high;
-    teal_run_stats *stats;
+    auk_run_stats *stats;
     /* A provider may fill scalar totals instead of emitting individual rows
      * only when the complete predicate is known and all aggregates qualify. */
     const stage *step;
@@ -440,15 +440,15 @@ struct scan_filter {
     total *totals;
     unsigned workers;
     int column, key, required_field, subset_column, future_field, second;
-    uint8_t fields[TEAL_FIELDS], count;
+    uint8_t fields[AUK_FIELDS], count;
     bool join, require_seek, unequal;
 };
 
 /* An adapter can supply its own column destination for a final projection.
  * The ordinary public API always returns a row iterator. */
 struct column_sink;
-teal_status r_run_into(const teal_catalog *, const teal_program *, const cell *, size_t, const teal_run_options *,
-                       teal_output **, teal_error *, struct column_sink *);
+auk_status r_run_into(const auk_catalog *, const auk_program *, const cell *, size_t, const auk_run_options *,
+                       auk_output **, auk_error *, struct column_sink *);
 
 /* A declined batch runs the original stage from the beginning. */
 struct batch_query {
@@ -456,7 +456,7 @@ struct batch_query {
     const row_store *output;
     const input_path *path;
     const struct column_store *left, *right;
-    const teal_program *program;
+    const auk_program *program;
     const stage *step;
     const stage_options *options;
     const stage *right_filter;
@@ -468,29 +468,29 @@ struct batch_query {
     total *totals;
     struct column_sink *sink;
     uint64_t skip, limit;
-    teal_status (*project)(void *);
+    auk_status (*project)(void *);
     void *context;
 };
 
 bool r_mergeable(const ins *, const ins *);
-teal_status r_merge_total(total *, const total *, const ins *);
-teal_status r_accumulate(workspace *, total *, const ins *, dtype, cell);
-teal_status r_answer(const total *, const ins *, dtype, cell *, char *);
-void r_window_init(const teal_program *, const stage *, const row_store *, row_store *);
-teal_status r_windows(const teal_program *, const stage *, row_store *, row_store *);
+auk_status r_merge_total(total *, const total *, const ins *);
+auk_status r_accumulate(workspace *, total *, const ins *, dtype, cell);
+auk_status r_answer(const total *, const ins *, dtype, cell *, char *);
+void r_window_init(const auk_program *, const stage *, const row_store *, row_store *);
+auk_status r_windows(const auk_program *, const stage *, row_store *, row_store *);
 
-teal_status r_encode(const cell *, const dtype *, int, uint64_t, record_row **);
-teal_status r_decode(const record_row *, const dtype *, int, cell *);
-teal_status r_sequential(FILE *, record_row **);
-teal_status r_read(int, uint64_t *, record_row **);
-teal_status r_write(FILE *, record_row *);
-teal_status r_spool_record(spool *, record_row *);
+auk_status r_encode(const cell *, const dtype *, int, uint64_t, record_row **);
+auk_status r_decode(const record_row *, const dtype *, int, cell *);
+auk_status r_sequential(FILE *, record_row **);
+auk_status r_read(int, uint64_t *, record_row **);
+auk_status r_write(FILE *, record_row *);
+auk_status r_spool_record(spool *, record_row *);
 bool r_top_candidate(const row_store *, const cell *, unsigned);
-teal_status r_store_add(row_store *, const cell *);
-teal_status r_finish(row_store *);
-teal_status r_flush(row_store *);
+auk_status r_store_add(row_store *, const cell *);
+auk_status r_finish(row_store *);
+auk_status r_flush(row_store *);
 void r_clean(row_store *);
-teal_status r_next(row_iter *, const cell **);
+auk_status r_next(row_iter *, const cell **);
 void r_end_iter(row_iter *);
 int r_cmp_rows(const row_store *, const record_row *, const record_row *);
 int r_cli(int, char **);

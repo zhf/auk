@@ -1,5 +1,5 @@
-#ifndef TEAL_BENCH_API_CLIENT_H
-#define TEAL_BENCH_API_CLIENT_H
+#ifndef AUK_BENCH_API_CLIENT_H
+#define AUK_BENCH_API_CLIENT_H
 #include <duckdb.h>
 #include <inttypes.h>
 #include <stdio.h>

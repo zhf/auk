@@ -1,12 +1,12 @@
-#ifndef TEAL_HEAP_H
-#define TEAL_HEAP_H
+#ifndef AUK_HEAP_H
+#define AUK_HEAP_H
 #include <stddef.h>
 #include <stdbool.h>
 
 /* A max heap retains the earliest k records. Each user supplies its own
  * strict order (including NULL placement and tie breakers). Specialize
  * for rows, group states, pointers or row numbers without indirect calls. */
-#define TEAL_HEAP(Context, Item, before)                                      \
+#define AUK_HEAP(Context, Item, before)                                      \
     static void heap_sift(Context ctx, Item *items, size_t n, size_t i) {     \
         Item saved = items[i];                                                \
         while (i < n / 2) {                                                   \

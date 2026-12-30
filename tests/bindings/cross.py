@@ -1,4 +1,4 @@
-"""C, Python and Node reopen the same Teal catalog in separate processes."""
+"""C, Python and Node reopen the same Auk catalog in separate processes."""
 
 from pathlib import Path
 import subprocess
@@ -11,7 +11,7 @@ import runner
 
 lib = runner.library(sys.argv[1])
 with tempfile.TemporaryDirectory() as d:
-    file = Path(d) / "interop.tdb"
+    file = Path(d) / "interop.aukdb"
 
     def run(sql):
         cases = [("c", runner.slt.Record(i, "ok", q)) for i, q in enumerate(sql)]
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as d:
             sys.executable,
             "-I",
             "-c",
-            "import tealdb,sys; c=tealdb.connect(sys.argv[1]); "
+            "import aukdb,sys; c=aukdb.connect(sys.argv[1]); "
             "c.execute('INSERT INTO ledger VALUES (?,?)',[2,2]); c.close()",
             file,
         ],

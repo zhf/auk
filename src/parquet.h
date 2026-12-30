@@ -1,9 +1,9 @@
-#ifndef TEAL_PARQUET_H
-#define TEAL_PARQUET_H
+#ifndef AUK_PARQUET_H
+#define AUK_PARQUET_H
 
 #include "input.h"
 #include "file.h"
-#include "teal_catalog.h"
+#include "auk_catalog.h"
 
 /* All spans borrow a single file buffer or a decompressed page. */
 typedef struct {
@@ -46,11 +46,11 @@ bool pq_subrecord(const pq_record *r, int id, pq_record *out);
 bool pq_number(const pq_record *r, int id, int type, int64_t *out);
 bool pq_size(const pq_record *r, int id, int type, size_t *out);
 typedef struct {
-    teal_dtype type;
+    auk_dtype type;
     uint32_t physical, width;
     void **texts;
 } pq_layout;
-teal_status pq_decode_chunk(pq_span data, size_t data_offset, bool snappy, bool optional, column_storage *column,
+auk_status pq_decode_chunk(pq_span data, size_t data_offset, bool snappy, bool optional, column_storage *column,
                             size_t row, size_t count, const pq_layout *layout);
 
 #endif

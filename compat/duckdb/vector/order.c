@@ -32,7 +32,7 @@ static bool reserve(dc_order *o, size_t need) {
     size_t cap = o->capacity ? o->capacity : DC_LANES;
     while (cap < need) cap *= 2;
     if (cap > o->keep) cap = (size_t)o->keep;
-    /* At most 2^32 rows and TEAL_FIELDS + R_KEYS fixed-width vectors. */
+    /* At most 2^32 rows and AUK_FIELDS + R_KEYS fixed-width vectors. */
     bool bounded = o->keep <= UINT32_MAX;
     size_t bytes = cap * (o->width * (sizeof(int64_t) + 1) + sizeof(uint32_t) + (bounded ? sizeof(uint64_t) : 0));
     int64_t *data = r_reserve(o->q->work, bytes);
@@ -74,8 +74,8 @@ static bool earlier(const dc_order *o, dc_vector *const *incoming, size_t a, siz
         if (x == y) continue;
         int cmp;
         if (o->dict[j]) {
-            cmp = r_compare(dc_text(o->dict[j], (uint32_t)x), dc_text(o->dict[j], (uint32_t)y), KIND(TEAL_TEXT));
-        } else if (o->q->program->code[o->roots[j]].type.id == TEAL_DOUBLE) {
+            cmp = r_compare(dc_text(o->dict[j], (uint32_t)x), dc_text(o->dict[j], (uint32_t)y), KIND(AUK_TEXT));
+        } else if (o->q->program->code[o->roots[j]].type.id == AUK_DOUBLE) {
             double u = dc_real(x), w = dc_real(y);
             cmp = (u > w) - (u < w);
         } else cmp = x > y ? 1 : -1;
@@ -85,7 +85,7 @@ static bool earlier(const dc_order *o, dc_vector *const *incoming, size_t a, siz
 }
 
 #define INDEX_BEFORE(o, a, b) earlier(o, NULL, a, b)
-TEAL_HEAP(dc_order *, uint32_t, INDEX_BEFORE)
+AUK_HEAP(dc_order *, uint32_t, INDEX_BEFORE)
 #undef INDEX_BEFORE
 
 bool dc_order_append(dc_order *o, dc_vector *const *vectors, size_t n) {
@@ -122,7 +122,7 @@ bool dc_order_append(dc_order *o, dc_vector *const *vectors, size_t n) {
     const dc_vector *primary = vectors[id];
     size_t bound = first.index * o->capacity + o->rows[0];
     bool screen =
-        !primary->dict && !primary->nullable && !o->nulls[bound] && o->q->program->code[id].type.id != TEAL_DOUBLE;
+        !primary->dict && !primary->nullable && !o->nulls[bound] && o->q->program->code[id].type.id != AUK_DOUBLE;
     int64_t cutoff = o->data[bound];
     for (size_t i = take; i < n; i++) {
         if (screen && (first.desc ? primary->data[i] < cutoff : primary->data[i] > cutoff)) continue;
@@ -147,7 +147,7 @@ typedef struct {
 } label;
 
 static int compare_label(const void *a, const void *b) {
-    return r_compare(((const label *)a)->text, ((const label *)b)->text, KIND(TEAL_TEXT));
+    return r_compare(((const label *)a)->text, ((const label *)b)->text, KIND(AUK_TEXT));
 }
 
 /* Dictionary codes encode identity, not lexical order. Rank the vocabulary
@@ -193,7 +193,7 @@ bool dc_permute(dc_order *o, const sort_key *order, unsigned width, bool identit
         size_t j = k.index, base = j * o->capacity;
         const uint8_t *nulls = o->nulls + base;
         bool text = o->dict[j] != NULL;
-        bool real = o->q->program->code[o->roots[j]].type.id == TEAL_DOUBLE;
+        bool real = o->q->program->code[o->roots[j]].type.id == AUK_DOUBLE;
         if (text && !rank_text(o, j, keys)) {
             r_release(w, keys, bytes);
             return false;
@@ -258,7 +258,7 @@ bool dc_order_finish(dc_order *o, dc_vector *const *vectors) {
         heap_finish(o, o->rows, o->count, true);
     } else if (!dc_permute(o, s->order, s->norder, !o->windows)) return false;
     q->sink->budget = r_available(q->work);
-    const dc_vector *values[TEAL_FIELDS];
+    const dc_vector *values[AUK_FIELDS];
     size_t end = o->count;
     if (q->limit < end - q->skip) end = (size_t)(q->skip + q->limit);
     for (size_t start = (size_t)q->skip; start < end; start += DC_LANES) {

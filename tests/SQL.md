@@ -12,7 +12,7 @@ Run the original fixture self-test and M1 acceptance suite directly after buildi
 
 ```sh
 python3 tests/sql_contract.py --self-test
-python3 tests/sql_contract.py ./build/teal
+python3 tests/sql_contract.py ./build/auk
 ```
 
 The tests use only the Python standard library. They pass a path containing spaces as one argument and run each case with default pruning and with pruning disabled. The reference evaluates the filter and aggregates in Python. It uses exact integers so an intermediate sum outside the signed 64-bit range may return to range before the final cast.
@@ -20,7 +20,7 @@ The tests use only the Python standard library. They pass a path containing spac
 ## Command
 
 ```sh
-./build/teal query --input events.csv \
+./build/auk query --input events.csv \
   --sql 'SELECT CAST(SUM(amount) AS BIGINT) FROM events WHERE event_id >= ? AND event_id < ?' \
   --bind -2 --bind 6
 ```
@@ -63,13 +63,13 @@ The [M3 CLI tests](m3_test.py) run with the Python standard library. They compar
 ### Inputs
 
 - `--input` names `events`. Supply `--lookup` exactly once for queries joining a second table named `lookup`. Both expose `event_id` and `amount`. Names and optional aliases are ASCII case insensitive. The two inputs can use different formats.
-- A lowercase `.parquet` suffix selects Parquet. Since M4, `.teal` selects a [native snapshot](../docs/STORAGE.md). Other suffixes select CSV. `--format csv`, `--format parquet` or `--format teal` overrides the primary input. The default BIGINT CSV contract above remains unchanged.
+- A lowercase `.parquet` suffix selects Parquet. Since M4, `.auk` selects a [native snapshot](../docs/STORAGE.md). Other suffixes select CSV. `--format csv`, `--format parquet` or `--format auk` overrides the primary input. The default BIGINT CSV contract above remains unchanged.
 - Parquet accepts single-file flat schemas up to 1,024 fields with exactly one signed INT64 `event_id` and one signed INT64 `amount` in any order. Both can be required or optional. Additional flat columns are skipped. It accepts PLAIN and dictionary encoding, RLE/bit-packed levels and indices, V1 and V2 data pages, uncompressed and raw Snappy pages. It checks page CRCs when supplied. Nested schemas, external chunks, encrypted data and unsupported selected-column encodings or logical types are rejected.
 - The adapter reads the footer and seeks to selected chunks. The current limits are 32 MiB per footer, 256 MiB per selected compressed chunk, 64 MiB per uncompressed page and 16,777,216 rows per group. A materialized Parquet table may contain up to 16,777,216 output rows. These limits are separate from the query memory budget. The normal loader decodes all selected column payloads. The optional range loader is described below. A Parquet column error reports the first row of the affected group and the projected field number.
 
 ### Selective Parquet input
 
-`teal_load_parquet_range` returns only rows with non-NULL keys in the half-open input range. It reports total and selected rows, row groups and skipped amount chunks. The CLI exposes it as `--parquet-pushdown` for one Parquet table and a required range, including literal bounds and profiled parameters. It reads and checks key data regardless of column order, finds the first actual match in each group and decodes amounts only for groups containing matches. It checks the selected columns' metadata. It skips payload validation and page CRC checks on unused amount chunks. Filtered loads use one reusable row-group buffer and collect only retained rows. Streaming SQL consumes each group immediately.
+`auk_load_parquet_range` returns only rows with non-NULL keys in the half-open input range. It reports total and selected rows, row groups and skipped amount chunks. The CLI exposes it as `--parquet-pushdown` for one Parquet table and a required range, including literal bounds and profiled parameters. It reads and checks key data regardless of column order, finds the first actual match in each group and decodes amounts only for groups containing matches. It checks the selected columns' metadata. It skips payload validation and page CRC checks on unused amount chunks. Filtered loads use one reusable row-group buffer and collect only retained rows. Streaming SQL consumes each group immediately.
 
 Both pruning modes use the same import selection. `--no-prune` controls execution block skipping after import. It does not force validation of skipped Parquet payloads. Leave off `--parquet-pushdown` to validate both columns in every group.
 
@@ -88,7 +88,7 @@ WHERE e.event_id >= ? AND e.event_id < ?;
 
 ## Source profiles
 
-`--dialect native|duckdb|postgres` may precede `query` or follow it. The C API uses `teal_prepare_ex`. Native remains the default. The profiled subset is tested with DuckDB 2.0.1 and PostgreSQL 18.1. There is no automatic dialect detection.
+`--dialect native|duckdb|postgres` may precede `query` or follow it. The C API uses `auk_prepare_ex`. Native remains the default. The profiled subset is tested with DuckDB 2.0.1 and PostgreSQL 18.1. There is no automatic dialect detection.
 
 | Feature | Native | DuckDB | PostgreSQL |
 | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ ORDER BY event_id % 32;
 - A query on CSV or Parquet consumes the primary file in batches. CSV batches hold up to 16,384 rows. A Parquet batch corresponds to a row group. Within a batch, the normal block index and both scan modes apply. `blocks_total`, `blocks_skipped`, `rows_scanned` and `rows_matched` accumulate across batches. A partial last block in one group remains separate from the first block in the next group.
 - The right-side index and the applicable aggregate, grouping or top-K state live across all batches. The sum uses a signed 128-bit accumulator until final conversion. `HAVING` and ordering run after the last batch. No result rows are exposed before input validation finishes. A late file error discards all accumulated rows. `--parquet-pushdown` retains the selective validation contract above.
 - `--input -` reads CSV from standard input without closing it. The Parquet adapter requires a seekable file. Native database queries and native create/append imports retain their existing lifetimes and atomicity.
-- `teal_query_file` takes explicit format, dialect, query budget, pruning and optional lookup settings. The byte budget covers query state and results. File metadata, reusable input and decoding buffers, temporary batch indexes and the lookup table use additional memory. Large row groups and large result sets can still require substantial memory.
+- `auk_query_file` takes explicit format, dialect, query budget, pruning and optional lookup settings. The byte budget covers query state and results. File metadata, reusable input and decoding buffers, temporary batch indexes and the lookup table use additional memory. Large row groups and large result sets can still require substantial memory.
 
 The [C tests](stream_test.c) cover API reuse, bounds, cancellation, budgets, counters and error cleanup. The [CLI tests](stream_test.py) compare multi-batch results with Python calculations, CSV stdin and native database reads. [Independent profile checks](profiles.py) cover the SQL extensions, Parquet writer interoperability and later-group corruption.
 
@@ -134,8 +134,8 @@ WHERE event_id >= ? AND event_id < ? AND (amount IS NULL OR amount <> 0);
 
 - Event IDs and parameter bindings remain signed BIGINT. The primary CSV amount defaults to BIGINT. `--amount-type double` selects finite binary64 input. `--amount-type boolean` accepts ASCII case-insensitive `true` and `false`. All three types use an empty field for NULL. The CSV header and validation rules are unchanged.
 - DOUBLE fields accept an optional leading minus, decimal digits, an optional fractional part with digits on both sides of the point, and an optional base-10 exponent. The exponent can have a sign. The field is at most 95 bytes. Whitespace, NaN and infinities are errors. DOUBLE output uses up to 17 significant digits. Signed zeros compare and group together. BOOLEAN prints `true` or `false`.
-- Native format 1 and the Parquet adapter retain BIGINT amounts. M8 adds native format 2 and a separate CSV lookup type. The original `teal_db_create` continues to reject a non-BIGINT amount with `TEAL_INCOMPATIBLE`.
-- Results expose a `teal_type` per column. The original BIGINT layout and null bits in `teal_row` are preserved. Use `teal_row_value` with the result's column type to decode a slot as `teal_value`. The signed ordering of the internal DOUBLE slots is an implementation detail.
+- Native format 1 and the Parquet adapter retain BIGINT amounts. M8 adds native format 2 and a separate CSV lookup type. The original `auk_db_create` continues to reject a non-BIGINT amount with `AUK_INCOMPATIBLE`.
+- Results expose a `auk_type` per column. The original BIGINT layout and null bits in `auk_row` are preserved. Use `auk_row_value` with the result's column type to decode a slot as `auk_value`. The signed ordering of the internal DOUBLE slots is an implementation detail.
 
 ### Expression grammar and execution
 
@@ -144,9 +144,9 @@ Computed projections accept up to four expressions in input order. A single unqu
 - Literals include BIGINT, finite DOUBLE, TRUE, FALSE and NULL. Operators from high to low precedence are parentheses, unary minus, `* / %`, `+ -`, comparisons and `IS [NOT] NULL`, `NOT`, `AND`, `OR`. Comparisons support `= <> != < <= > >=`. Remainder requires BIGINT. A numeric operand promotes to DOUBLE when paired with DOUBLE. Boolean and numeric values need explicit conversion.
 - `CASE WHEN predicate THEN value [ELSE value] END` supports one condition, with nesting for more branches. `COALESCE(a, b)` returns the first non-NULL operand. Both bind all branches and evaluate only the needed branch. FALSE and NULL select the ELSE branch. A missing ELSE yields NULL. Ordinary arithmetic and comparisons propagate NULL. SQL three-valued logic applies to conjunction and disjunction.
 - `CAST(expr AS DOUBLE [PRECISION])` accepts numeric values. `CAST(expr AS BOOLEAN)` converts numeric zero to false and nonzero to true. `CAST(expr AS BIGINT)` accepts BOOLEAN and BIGINT. Converting DOUBLE to BIGINT is outside this subset. BIGINT arithmetic checks the result of each operation. Division or remainder by zero and nonfinite numeric results are errors.
-- Native and DuckDB integer division returns DOUBLE. PostgreSQL integer division truncates toward zero and returns BIGINT. DOUBLE division returns DOUBLE in every profile. The tested profiles cover only the documented subset. In particular Teal rejects division by zero even when a source engine can return a nonfinite value.
+- Native and DuckDB integer division returns DOUBLE. PostgreSQL integer division truncates toward zero and returns BIGINT. DOUBLE division returns DOUBLE in every profile. The tested profiles cover only the documented subset. In particular Auk rejects division by zero even when a source engine can return a nonfinite value.
 - WHERE accepts a Boolean expression. NULL conditions do not qualify. The original leading half-open range remains eligible for pruning. Use `AND (a OR b)` for a disjunction after that range. An unparenthesized OR spanning an extracted range is rejected. Placeholders are supported in the original range, HAVING and LIMIT positions. Expression literals are bound at preparation. Expressions are limited to 96 nodes per query and 32 levels of syntactic nesting.
-- `AVG(amount)` returns DOUBLE for numeric amounts, NULL when none qualify. BIGINT totals use a signed 128-bit sum before conversion. PostgreSQL AVG of BIGINT is rejected because Teal lacks NUMERIC. DOUBLE input supports uncast `SUM(amount)` as DOUBLE. An integer sum still needs an explicit BIGINT cast. Binary floating-point reductions can differ in low-order bits when merge order changes. MIN and MAX preserve their input type. The PostgreSQL profile rejects Boolean extrema. HAVING still requires a BIGINT aggregate and threshold.
+- `AVG(amount)` returns DOUBLE for numeric amounts, NULL when none qualify. BIGINT totals use a signed 128-bit sum before conversion. PostgreSQL AVG of BIGINT is rejected because Auk lacks NUMERIC. DOUBLE input supports uncast `SUM(amount)` as DOUBLE. An integer sum still needs an explicit BIGINT cast. Binary floating-point reductions can differ in low-order bits when merge order changes. MIN and MAX preserve their input type. The PostgreSQL profile rejects Boolean extrema. HAVING still requires a BIGINT aggregate and threshold.
 - Group keys may be any supported column type. A remainder key requires BIGINT. The group, top-K and join operators resolve typed ordering and NULLs consistently. The arithmetic expression grammar applies to row projections and WHERE conditions. Aggregate arguments remain columns or `*` for COUNT.
 
 ### Spill and cursor contract
@@ -155,14 +155,14 @@ Computed projections accept up to four expressions in input order. A single unqu
 
 An in-memory table that cannot grow spills sorted partial groups. The external merge combines equal keys and their widened sums, counts and extrema before applying HAVING and checking final casts. Top-K merges sorted candidate runs and retains at most K rows per merged run. Unordered projections preserve their scan order. Scratch files use `TMPDIR` or `/tmp`, are created with `mkstemp` and immediately unlinked. Two-way merging itself uses up to two file descriptors and three fixed 4 KiB buffers. Disk usage is separate from the memory budget. Temporary files are process-local and are never native snapshot files.
 
-The noncursor APIs still return `TEAL_RESOURCE_LIMIT` on insufficient budget. The cursor APIs permit spilling and report scratch failures as `TEAL_SPILL_IO`. Opening a cursor completes input validation and finalization before exposing rows. Subsequent cursor reads can still fail on I/O errors. Release the cursor even after a read failure. `--stats` writes result count, initial spill runs and cumulative bytes written across all merge passes to stderr.
+The noncursor APIs still return `AUK_RESOURCE_LIMIT` on insufficient budget. The cursor APIs permit spilling and report scratch failures as `AUK_SPILL_IO`. Opening a cursor completes input validation and finalization before exposing rows. Subsequent cursor reads can still fail on I/O errors. Release the cursor even after a read failure. `--stats` writes result count, initial spill runs and cumulative bytes written across all merge passes to stderr.
 
 The [C tests](typed_test.c) cover ownership, prepared execution, typed NULLs and bounded cursor reads. The [CLI suite](expressions_test.py) compares low-budget runs with independent full results and forces temporary-file failures. The [profile fixtures](profiles.py) exercise both dialects against real engines.
 
 ## M8 typed inputs and disk joins
 
 ```sh
-./build/teal query --input examples/readings.csv --amount-type timestamp \
+./build/auk query --input examples/readings.csv --amount-type timestamp \
   --lookup examples/locations.csv --lookup-type text \
   --sql "$(cat examples/visits.sql)" --spill --stats
 ```
@@ -185,12 +185,12 @@ Reject leap seconds and UTC conversions outside the supported years. Output uses
 
 Comparisons, CASE branches and COALESCE require matching text or temporal types, allowing NULL. MIN, MAX, COUNT, grouping and ordering support the new columns. Text compares by UTF-8 byte order with no case folding, normalization or locale handling. Dates and timestamps compare chronologically within each type. There is no string concatenation, temporal arithmetic or casting between these types. SUM and AVG still require numeric amounts.
 
-The statement owns its literal strings after preparation. A typed table copies text and borrows IDs. Materialized result text survives both table and statement release until `teal_rows_destroy`. Cursor text remains valid until the next `teal_cursor_read` or `teal_cursor_close`. Reads may return fewer rows than requested to bound the temporary text pool. Continue until zero rows are returned. Recompile clients after updating the public header.
+The statement owns its literal strings after preparation. A typed table copies text and borrows IDs. Materialized result text survives both table and statement release until `auk_rows_destroy`. Cursor text remains valid until the next `auk_cursor_read` or `auk_cursor_close`. Reads may return fewer rows than requested to bound the temporary text pool. Continue until zero rows are returned. Recompile clients after updating the public header.
 
 ### External lookup and text spill
 
 - With `--spill`, the CLI consumes a CSV or Parquet lookup in batches and writes a private disk index before scanning the primary input. This works for inner and left event-ID equijoins. Duplicate keys retain right input order, NULL keys never match and an unmatched left row has NULL lookup columns. A malformed row in either file prevents result publication.
-- For prepared execution, use `teal_disk_lookup_open` to build an index once. Pass `teal_disk_lookup_table` only as the right side and release borrowing statements before `teal_disk_lookup_destroy`. Cursor execution with a resident table can build a temporary disk index when the memory index cannot fit alongside the minimum operator space. The resident table or native snapshot still occupies memory.
+- For prepared execution, use `auk_disk_lookup_open` to build an index once. Pass `auk_disk_lookup_table` only as the right side and release borrowing statements before `auk_disk_lookup_destroy`. Cursor execution with a resident table can build a temporary disk index when the memory index cannot fit alongside the minimum operator space. The resident table or native snapshot still occupies memory.
 - `--spill --stats` adds `join_bytes` for the logical disk index size, including text payloads. `spill_bytes` measures cumulative output and merge writes separately. Temporary disk space, file buffers, one lookup probe value and fixed I/O workspace are outside the operator budget. A disk index can use two additional file descriptors.
 - Unordered projections, including joined rows, spill length-prefixed text and release the flushed batch. Individual rows must fit. Text dictionaries for grouping, extrema and sorted top-K remain in memory and count toward the budget. Distinct values can exhaust the budget even with spill enabled.
 

@@ -11,7 +11,7 @@
 #ifdef WITH_DUCKDB
 #include "reference/baseline/duckdb.h"
 #else
-#include "teal.h"
+#include "auk.h"
 #endif
 
 enum { ROWS = 1048576, WIDTH = 4096, WARMUPS = 20, GROUPS = 32, K = 10, MAX_READERS = 16 };
@@ -135,11 +135,11 @@ static void execute(prepared *p, int64_t lo, size_t rows, size_t cols, answer *a
     duckdb_destroy_result(&r);
 }
 #else
-typedef struct { teal_table *table; int64_t *ids, *amounts; } database;
-typedef struct { teal_statement *stmt; } prepared;
+typedef struct { auk_table *table; int64_t *ids, *amounts; } database;
+typedef struct { auk_statement *stmt; } prepared;
 
-static void check(teal_status rc) {
-    require(rc == TEAL_OK, teal_status_string(rc));
+static void check(auk_status rc) {
+    require(rc == AUK_OK, auk_status_string(rc));
 }
 
 static void open_table(database *d, int multiplier) {
@@ -150,34 +150,34 @@ static void open_table(database *d, int multiplier) {
         d->ids[i] = i * multiplier % ROWS;
         d->amounts[i] = d->ids[i] % 1009 + 1;
     }
-    check(teal_table_create((teal_column){d->ids, NULL}, (teal_column){d->amounts, NULL},
-                            ROWS, TEAL_DEFAULT_BLOCK_ROWS, &d->table));
+    check(auk_table_create((auk_column){d->ids, NULL}, (auk_column){d->amounts, NULL},
+                            ROWS, AUK_DEFAULT_BLOCK_ROWS, &d->table));
 }
 
 static void close_table(database *d) {
-    teal_table_destroy(d->table);
+    auk_table_destroy(d->table);
     free(d->ids);
     free(d->amounts);
 }
 
 static void prepare(database *d, int query, prepared *p) {
-    check(teal_prepare(d->table, sql[query], strlen(sql[query]), &p->stmt, NULL));
+    check(auk_prepare(d->table, sql[query], strlen(sql[query]), &p->stmt, NULL));
 }
 
 static void release(prepared *p) {
-    teal_release(p->stmt);
+    auk_release(p->stmt);
 }
 
 static void execute(prepared *p, int64_t lo, size_t rows, size_t cols, answer *a) {
     int64_t bounds[] = {lo, lo + WIDTH};
-    teal_rows r;
-    check(teal_execute_rows(p->stmt, bounds, 2, true, TEAL_DEFAULT_QUERY_BYTES, &r));
+    auk_rows r;
+    check(auk_execute_rows(p->stmt, bounds, 2, true, AUK_DEFAULT_QUERY_BYTES, &r));
     require(r.row_count == rows && r.column_count == cols && r.rows_matched == WIDTH, "shape");
     for (size_t i = 0; i < rows; ++i) {
         require(!r.rows[i].nulls, "NULL");
         for (size_t c = 0; c < cols; ++c) a->cells[i * cols + c] = r.rows[i].values[c];
     }
-    teal_rows_destroy(&r);
+    auk_rows_destroy(&r);
 }
 #endif
 
@@ -287,7 +287,7 @@ int run_readers(int samples, int trial, int defaults) {
     const char *engine = defaults ? "duckdb-default" : "duckdb";
 #else
     (void)defaults;
-    const char *engine = "teal";
+    const char *engine = "auk";
 #endif
     for (int layout = 0; layout < 2; ++layout) {
         int scattered = (layout + trial - 1) % 2;

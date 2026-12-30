@@ -1,4 +1,4 @@
-name: Teal developer preview
+name: Auk developer preview
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -48,15 +48,15 @@ jobs:
           python3 -m venv build/bind-env
           build/bind-env/bin/python -m pip install build wheel setuptools
           npm install --prefix build/node-ref --ignore-scripts --no-audit --no-fund @duckdb/node-api@2.0.1-r.2
-          export TEAL_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python"
-          export TEAL_NODE_REFERENCE="$PWD/build/node-ref/node_modules"
+          export AUK_PYTHON_REFERENCE="$PWD/build/duckdb-env/bin/python"
+          export AUK_NODE_REFERENCE="$PWD/build/node-ref/node_modules"
           make bindings-test
       - name: Exercise concurrent writers, readers and I/O failures
         if: runner.os == 'macOS'
         run: make transaction-sanitize
       - uses: actions/upload-artifact@v4
         with:
-          name: teal-bindings-${{ matrix.os }}
+          name: auk-bindings-${{ matrix.os }}
           path: build/packages/
       - name: Compare the pinned DuckDB SQLLogicTest subset
         run: make conformance

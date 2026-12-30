@@ -1,5 +1,5 @@
-#ifndef TEAL_NUMBER_H
-#define TEAL_NUMBER_H
+#ifndef AUK_NUMBER_H
+#define AUK_NUMBER_H
 
 #include <errno.h>
 #include <math.h>

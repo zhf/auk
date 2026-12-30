@@ -199,7 +199,7 @@ static bool matches(pq_span span, const char *name, int col) {
     return pq_varint(&span, &n) && span.n == n && n == strlen(name) && !memcmp(span.p, name, span.n);
 }
 
-static teal_status read_column(const pq_record *chunk, parquet_file *file, int col, bool optional,
+static auk_status read_column(const pq_record *chunk, parquet_file *file, int col, bool optional,
                                column_storage *column, size_t start, size_t count, bool skip_payload,
                                const pq_layout *layout, const char *name) {
     pq_record meta;
@@ -210,38 +210,38 @@ static teal_status read_column(const pq_record *chunk, parquet_file *file, int c
         !list(&meta, 3, PQ_BINARY, &path, &n) || n != 1 || !matches(path, name, col) ||
         !pq_size(&meta, 4, PQ_I32, &codec) || codec > 1 || !pq_size(&meta, 5, PQ_I64, &values) ||
         values != count || !pq_size(&meta, 7, PQ_I64, &size) || !pq_size(&meta, 9, PQ_I64, &data))
-        return TEAL_INPUT;
-    if (!count && !size) return TEAL_OK;
+        return AUK_INPUT;
+    if (!count && !size) return AUK_OK;
     size_t offset = data;
-    if (meta.type[11] && !pq_size(&meta, 11, PQ_I64, &offset)) return TEAL_INPUT;
-    if (offset < 4 || offset > file->data_end || size > file->data_end - offset) return TEAL_INPUT;
+    if (meta.type[11] && !pq_size(&meta, 11, PQ_I64, &offset)) return AUK_INPUT;
+    if (offset < 4 || offset > file->data_end || size > file->data_end - offset) return AUK_INPUT;
     /* An empty Arrow row group may have a dictionary but no data page. */
     bool dict_only = !count && meta.type[11] && !data;
     if (!dict_only && (data < offset || data - offset >= size || (meta.type[11] && data == offset)))
-        return TEAL_INPUT;
-    if (skip_payload) return TEAL_OK;
-    if (size > MAX_CHUNK) return TEAL_RESOURCE_LIMIT;
-    TRY(teal_reserve_bytes(&file->buffer, &file->capacity, size));
-    if (!read_at(file->handle, offset, file->buffer, size)) return TEAL_INPUT;
+        return AUK_INPUT;
+    if (skip_payload) return AUK_OK;
+    if (size > MAX_CHUNK) return AUK_RESOURCE_LIMIT;
+    TRY(auk_reserve_bytes(&file->buffer, &file->capacity, size));
+    if (!read_at(file->handle, offset, file->buffer, size)) return AUK_INPUT;
     return pq_decode_chunk((pq_span){file->buffer, size}, dict_only ? size : data - offset, codec == 1, optional,
                            column, start, count, layout);
 }
 
-static teal_status bad_file(teal_error *error, const char *message) {
-    if (error) *error = (teal_error){.message = message};
-    return TEAL_INPUT;
+static auk_status bad_file(auk_error *error, const char *message) {
+    if (error) *error = (auk_error){.message = message};
+    return AUK_INPUT;
 }
 
 typedef struct {
     int64_t lo, hi;
-    teal_parquet_stats stats;
+    auk_parquet_stats stats;
 } selection;
 
 /* Compact selected rows toward the front. Writing a validity bit must
  * preserve later source bits in the same byte. */
-static void retain_rows(teal_input *input, selection *filter, size_t first, size_t end) {
+static void retain_rows(auk_input *input, selection *filter, size_t first, size_t end) {
     column_storage *keys = &input->columns[0], *amounts = &input->columns[1];
-    teal_column ids = {keys->values, keys->validity};
+    auk_column ids = {keys->values, keys->validity};
     size_t selected = 0;
     uint64_t width = range_width(filter->lo, filter->hi);
     for (size_t i = first; i < end; i = next_match(ids, i + 1, end, (uint64_t)filter->lo, width)) {
@@ -261,18 +261,18 @@ static void retain_rows(teal_input *input, selection *filter, size_t first, size
 
 /* One scratch allocation per column, reused for successive row groups.
  * An unfiltered materializing load instead decodes into its final columns. */
-static teal_status reset_batch(teal_input *input, size_t n) {
-    if (n > MAX_ROWS) return TEAL_RESOURCE_LIMIT;
-    TRY(teal_input_reserve(input, n));
+static auk_status reset_batch(auk_input *input, size_t n) {
+    if (n > MAX_ROWS) return AUK_RESOURCE_LIMIT;
+    TRY(auk_input_reserve(input, n));
     input->rows = n;
     if (n) {
         for (int i = 0; i < 2; ++i) memset(input->columns[i].validity, 0, (n + 7) / 8);
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status decode(parquet_file *file, pq_span footer_bytes, teal_input *input, selection *filter,
-                          teal_emit emit, void *state, teal_error *error) {
+static auk_status decode(parquet_file *file, pq_span footer_bytes, auk_input *input, selection *filter,
+                          auk_emit emit, void *state, auk_error *error) {
     size_t total;
     pq_record footer;
     pq_span groups;
@@ -309,14 +309,14 @@ static teal_status decode(parquet_file *file, pq_span footer_bytes, teal_input *
         size_t first = start;
         for (int col = 0; col < 2; ++col) {
             bool skip = filter && col == 1 && first == start + count;
-            teal_status rc = read_column(&selected[col], file, col, fields.optional[col], &input->columns[col],
+            auk_status rc = read_column(&selected[col], file, col, fields.optional[col], &input->columns[col],
                                          start, count, skip, NULL, NULL);
-            if (rc == TEAL_INPUT && error)
-                *error = (teal_error){"invalid or unsupported Parquet column or page", 0, consumed + 1,
+            if (rc == AUK_INPUT && error)
+                *error = (auk_error){"invalid or unsupported Parquet column or page", 0, consumed + 1,
                                       (size_t)col + 1};
-            if (rc != TEAL_OK) return rc;
+            if (rc != AUK_OK) return rc;
             if (filter && col == 0) {
-                teal_column keys = {input->columns[0].values, input->columns[0].validity};
+                auk_column keys = {input->columns[0].values, input->columns[0].validity};
                 first = next_match(keys, start, start + count, (uint64_t)filter->lo,
                                    range_width(filter->lo, filter->hi));
             }
@@ -327,26 +327,26 @@ static teal_status decode(parquet_file *file, pq_span footer_bytes, teal_input *
         consumed += count;
     }
     if (consumed != total) return bad_file(error, "Parquet row count mismatch");
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* The catalog adapter shares the footer, page parser and codec checks with
  * the two-column range adapter. Discover types independently of row data. */
 typedef struct {
-    teal_schema *schema;
+    auk_schema *schema;
     visitor emit;
     void *state;
 } typed_scan;
-static teal_status typed_field(pq_record *f, teal_field *field, pq_layout *t, bool *optional) {
+static auk_status typed_field(pq_record *f, auk_field *field, pq_layout *t, bool *optional) {
     size_t physical, rep, conv = SIZE_MAX;
     if (f->type[5] || f->type[4] != PQ_BINARY || !pq_size(f, 1, PQ_I32, &physical) ||
         !pq_size(f, 3, PQ_I32, &rep) || rep > 1 || (f->type[6] && !pq_size(f, 6, PQ_I32, &conv)))
-        return TEAL_INPUT;
+        return AUK_INPUT;
     pq_span name = f->value[4];
     uint64_t n;
-    if (!pq_varint(&name, &n) || n != name.n || !n || n >= TEAL_NAME ||
-        !teal_valid_text((const char *)name.p, name.n))
-        return TEAL_INPUT;
+    if (!pq_varint(&name, &n) || n != name.n || !n || n >= AUK_NAME ||
+        !auk_valid_text((const char *)name.p, name.n))
+        return AUK_INPUT;
     memcpy(field->name, name.p, name.n);
     field->name[n] = 0;
     *optional = rep != 0;
@@ -355,72 +355,72 @@ static teal_status typed_field(pq_record *f, teal_field *field, pq_layout *t, bo
     pq_record logical = {0}, details = {0};
     int annotation = 0;
     if (f->type[10]) {
-        if (!pq_subrecord(f, 10, &logical)) return TEAL_INPUT;
+        if (!pq_subrecord(f, 10, &logical)) return AUK_INPUT;
         for (int k = 1; k < 16; ++k)
             if (logical.type[k]) {
-                if (annotation || !pq_subrecord(&logical, k, &details)) return TEAL_INPUT;
+                if (annotation || !pq_subrecord(&logical, k, &details)) return AUK_INPUT;
                 annotation = k;
             }
-        if (!annotation) return TEAL_INPUT;
+        if (!annotation) return AUK_INPUT;
     }
-    if (physical == 0 && !annotation && conv == SIZE_MAX) t->type = KIND(TEAL_BOOLEAN);
-    else if (physical == 5 && !annotation && conv == SIZE_MAX) t->type = KIND(TEAL_DOUBLE);
+    if (physical == 0 && !annotation && conv == SIZE_MAX) t->type = KIND(AUK_BOOLEAN);
+    else if (physical == 5 && !annotation && conv == SIZE_MAX) t->type = KIND(AUK_DOUBLE);
     else if (physical == 6 && (!annotation || annotation == 1) && (conv == 0 || (annotation && conv == SIZE_MAX)))
-        t->type = KIND(TEAL_TEXT);
+        t->type = KIND(AUK_TEXT);
     else if (physical == 1 && (!annotation || annotation == 6) && (conv == 6 || (annotation && conv == SIZE_MAX)))
-        t->type = KIND(TEAL_DATE);
+        t->type = KIND(AUK_DATE);
     else if (physical == 2 && (!annotation || annotation == 8) &&
              (conv == 10 || (annotation == 8 && conv == SIZE_MAX))) {
         if (annotation) {
             pq_record unit, us;
             if (!pq_subrecord(&details, 2, &unit) || !pq_subrecord(&unit, 2, &us) || unit.type[1] ||
                 unit.type[3] || (details.type[1] != PQ_TRUE && details.type[1] != PQ_FALSE))
-                return TEAL_INPUT;
+                return AUK_INPUT;
         }
-        t->type = KIND(TEAL_TIMESTAMP);
+        t->type = KIND(AUK_TIMESTAMP);
     } else if ((physical == 1 || physical == 2 || physical == 7) && (!annotation || annotation == 5) &&
                (conv == 5 || (annotation == 5 && conv == SIZE_MAX))) {
         size_t scale, precision, width = 0;
         if (!pq_size(f, 7, PQ_I32, &scale) || !pq_size(f, 8, PQ_I32, &precision) || !precision || precision > 18 ||
             scale > precision)
-            return TEAL_INPUT;
+            return AUK_INPUT;
         if (annotation) {
             size_t a, b;
             if (!pq_size(&details, 1, PQ_I32, &a) || !pq_size(&details, 2, PQ_I32, &b) || a != scale ||
                 b != precision)
-                return TEAL_INPUT;
+                return AUK_INPUT;
         }
         if (physical == 7) {
-            if (!pq_size(f, 2, PQ_I32, &width) || !width || width > 8) return TEAL_INPUT;
+            if (!pq_size(f, 2, PQ_I32, &width) || !width || width > 8) return AUK_INPUT;
             t->width = (uint32_t)width;
         }
-        t->type = (dtype){TEAL_DECIMAL, (uint8_t)precision, (uint8_t)scale};
-    } else if (physical == 2 && signed_bigint(f)) t->type = KIND(TEAL_BIGINT);
+        t->type = (dtype){AUK_DECIMAL, (uint8_t)precision, (uint8_t)scale};
+    } else if (physical == 2 && signed_bigint(f)) t->type = KIND(AUK_BIGINT);
     else if (physical == 1 && (conv == SIZE_MAX || conv == 17) &&
              (!annotation || (annotation == 10 && details.type[1] == PQ_BYTE && *details.value[1].p == 32 &&
                               details.type[2] == PQ_TRUE)))
-        t->type = KIND(TEAL_INTEGER);
-    else return TEAL_INPUT;
+        t->type = KIND(AUK_INTEGER);
+    else return AUK_INPUT;
     field->type = t->type;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status typed_group(parquet_file *file, typed_scan *scan, pq_span chunks, size_t count,
+static auk_status typed_group(parquet_file *file, typed_scan *scan, pq_span chunks, size_t count,
                                pq_layout *layout, bool *optional) {
     unsigned width = scan->schema->count;
-    if (count > MAX_ROWS || count * width > 32u * 1024u * 1024u) return TEAL_RESOURCE_LIMIT;
-    column_storage cols[TEAL_FIELDS] = {0};
+    if (count > MAX_ROWS || count * width > 32u * 1024u * 1024u) return AUK_RESOURCE_LIMIT;
+    column_storage cols[AUK_FIELDS] = {0};
     void *pool = NULL;
-    teal_status rc = TEAL_OK;
+    auk_status rc = AUK_OK;
     for (unsigned j = 0; j < width && !rc; j++) {
         pq_record chunk;
         if (!pq_read(&chunks, &chunk)) {
-            rc = TEAL_INPUT;
+            rc = AUK_INPUT;
             break;
         }
         cols[j].values = calloc(count ? count : 1, sizeof(int64_t));
         cols[j].validity = calloc(count / 8 + 1, 1);
         if (!cols[j].values || !cols[j].validity) {
-            rc = TEAL_NO_MEMORY;
+            rc = AUK_NO_MEMORY;
             break;
         }
         layout[j].texts = &pool;
@@ -428,10 +428,10 @@ static teal_status typed_group(parquet_file *file, typed_scan *scan, pq_span chu
                          scan->schema->fields[j].name);
     }
     for (size_t i = 0; i < count && !rc; ++i) {
-        cell row[TEAL_FIELDS] = {0};
+        cell row[AUK_FIELDS] = {0};
         for (unsigned j = 0; j < width; ++j) {
             if (!(cols[j].validity[i / 8] & (1u << (i % 8)))) row[j].is_null = 1;
-            else if (layout[j].type.id == TEAL_TEXT) {
+            else if (layout[j].type.id == AUK_TEXT) {
                 row[j].as.text = slot_text(cols[j].values[i]);
                 row[j].length = (uint32_t)strlen(row[j].as.text);
             } else row[j].as.i = cols[j].values[i];
@@ -442,61 +442,61 @@ static teal_status typed_group(parquet_file *file, typed_scan *scan, pq_span chu
         free(cols[j].values);
         free(cols[j].validity);
     }
-    teal_free_texts(pool);
+    auk_free_texts(pool);
     return rc;
 }
-static teal_status decode_typed(parquet_file *file, pq_span data, typed_scan *scan) {
+static auk_status decode_typed(parquet_file *file, pq_span data, typed_scan *scan) {
     pq_record footer, root;
     size_t version, total, n, width, groups_n;
     pq_span fields, groups;
     if (!pq_read(&data, &footer) || data.n || footer.type[8] || !pq_size(&footer, 1, PQ_I32, &version) ||
         (version != 1 && version != 2) || !pq_size(&footer, 3, PQ_I64, &total) ||
-        !list(&footer, 2, PQ_STRUCT, &fields, &n) || n < 2 || n > TEAL_FIELDS + 1 || !pq_read(&fields, &root) ||
+        !list(&footer, 2, PQ_STRUCT, &fields, &n) || n < 2 || n > AUK_FIELDS + 1 || !pq_read(&fields, &root) ||
         root.type[1] || !pq_size(&root, 5, PQ_I32, &width) || width != n - 1 ||
         !list(&footer, 4, PQ_STRUCT, &groups, &groups_n))
-        return TEAL_INPUT;
-    teal_schema schema = {.count = (uint32_t)width};
-    pq_layout layout[TEAL_FIELDS] = {0};
-    bool optional[TEAL_FIELDS];
+        return AUK_INPUT;
+    auk_schema schema = {.count = (uint32_t)width};
+    pq_layout layout[AUK_FIELDS] = {0};
+    bool optional[AUK_FIELDS];
     for (size_t i = 0; i < width; i++) {
         pq_record f;
-        if (!pq_read(&fields, &f)) return TEAL_INPUT;
+        if (!pq_read(&fields, &f)) return AUK_INPUT;
         TRY(typed_field(&f, schema.fields + i, layout + i, optional + i));
     }
     if (!scan->emit) {
         *scan->schema = schema;
-        return TEAL_OK;
+        return AUK_OK;
     }
-    if (scan->schema->count != width || memcmp(scan->schema->fields, schema.fields, width * sizeof(teal_field)))
-        return TEAL_INCOMPATIBLE;
+    if (scan->schema->count != width || memcmp(scan->schema->fields, schema.fields, width * sizeof(auk_field)))
+        return AUK_INCOMPATIBLE;
     for (size_t i = 0; i < groups_n; i++) {
         pq_record g;
         size_t count, cols;
         pq_span chunks;
         if (!pq_read(&groups, &g) || !pq_size(&g, 3, PQ_I64, &count) || count > total ||
             !list(&g, 1, PQ_STRUCT, &chunks, &cols) || cols != width)
-            return TEAL_INPUT;
+            return AUK_INPUT;
         TRY(typed_group(file, scan, chunks, count, layout, optional));
         total -= count;
     }
-    return total ? TEAL_INPUT : TEAL_OK;
+    return total ? AUK_INPUT : AUK_OK;
 }
 
-static teal_status read_parquet(FILE *handle, typed_scan *scan, teal_input *input, selection *filter,
-                                teal_emit emit, void *state, teal_error *error) {
+static auk_status read_parquet(FILE *handle, typed_scan *scan, auk_input *input, selection *filter,
+                                auk_emit emit, void *state, auk_error *error) {
     long length = fseek(handle, 0, SEEK_END) ? -1 : ftell(handle);
     uint8_t header[4], trailer[8];
     if (length < 12 || !read_at(handle, 0, header, sizeof(header)) ||
         !read_at(handle, (size_t)length - 8, trailer, sizeof(trailer)) || memcmp(header, "PAR1", 4) ||
         memcmp(trailer + 4, "PAR1", 4))
         return bad_file(error, "invalid Parquet magic or truncated file");
-    size_t n = teal_le32(trailer);
+    size_t n = auk_le32(trailer);
     if (!n || n > (size_t)length - 12) return bad_file(error, "invalid Parquet footer length");
-    if (n > MAX_FOOTER) return TEAL_RESOURCE_LIMIT;
+    if (n > MAX_FOOTER) return AUK_RESOURCE_LIMIT;
     parquet_file file = {.handle = handle, .data_end = (size_t)length - n - 8};
     uint8_t *metadata = malloc(n);
-    if (!metadata) return TEAL_NO_MEMORY;
-    teal_status rc = read_at(handle, file.data_end, metadata, n)
+    if (!metadata) return AUK_NO_MEMORY;
+    auk_status rc = read_at(handle, file.data_end, metadata, n)
                          ? (scan ? decode_typed(&file, (pq_span){metadata, n}, scan)
                                  : decode(&file, (pq_span){metadata, n}, input, filter, emit, state, error))
                          : bad_file(error, "cannot read Parquet footer");
@@ -505,25 +505,25 @@ static teal_status read_parquet(FILE *handle, typed_scan *scan, teal_input *inpu
     return rc;
 }
 
-static teal_status load(const char *path, teal_input *input, selection *filter, teal_emit emit, void *state,
-                        teal_error *error) {
+static auk_status load(const char *path, auk_input *input, selection *filter, auk_emit emit, void *state,
+                        auk_error *error) {
     FILE *handle = fopen(path, "rb");
     if (!handle) return bad_file(error, "cannot open Parquet file");
-    teal_status rc = read_parquet(handle, NULL, input, filter, emit, state, error);
-    if (fclose(handle) && rc == TEAL_OK) rc = bad_file(error, "cannot close Parquet file");
+    auk_status rc = read_parquet(handle, NULL, input, filter, emit, state, error);
+    if (fclose(handle) && rc == AUK_OK) rc = bad_file(error, "cannot close Parquet file");
     return rc;
 }
 
-static teal_status batches(const char *path, selection *filter, teal_emit emit, void *state, teal_error *error) {
-    teal_input *scratch = calloc(1, sizeof(*scratch));
-    if (!scratch) return TEAL_NO_MEMORY;
-    teal_status rc = load(path, scratch, filter, emit, state, error);
-    teal_input_destroy(scratch);
+static auk_status batches(const char *path, selection *filter, auk_emit emit, void *state, auk_error *error) {
+    auk_input *scratch = calloc(1, sizeof(*scratch));
+    if (!scratch) return AUK_NO_MEMORY;
+    auk_status rc = load(path, scratch, filter, emit, state, error);
+    auk_input_destroy(scratch);
     return rc;
 }
 
-teal_status teal_scan_parquet(const char *path, const int64_t *bounds, teal_emit emit, void *state,
-                              teal_error *error) {
+auk_status auk_scan_parquet(const char *path, const int64_t *bounds, auk_emit emit, void *state,
+                              auk_error *error) {
     selection filter = {0};
     if (bounds) {
         filter.lo = bounds[0];
@@ -534,18 +534,18 @@ teal_status teal_scan_parquet(const char *path, const int64_t *bounds, teal_emit
 
 /* Filtered table loads keep only emitted rows. A batch can start in the
  * middle of the previous batch's last validity byte. */
-static teal_status collect(void *state, teal_column ids, teal_column amounts, size_t n) {
-    teal_input *input = state;
-    if (n > MAX_ROWS - input->rows) return TEAL_RESOURCE_LIMIT;
+static auk_status collect(void *state, auk_column ids, auk_column amounts, size_t n) {
+    auk_input *input = state;
+    if (n > MAX_ROWS - input->rows) return AUK_RESOURCE_LIMIT;
     size_t needed = input->rows + n;
     if (needed > input->capacity) {
         size_t capacity = input->capacity * 2;
         if (capacity < needed) capacity = needed;
         if (capacity > MAX_ROWS) capacity = MAX_ROWS;
-        TRY(teal_input_reserve(input, capacity));
+        TRY(auk_input_reserve(input, capacity));
     }
     for (int c = 0; c < 2; ++c) {
-        teal_column src = c ? amounts : ids;
+        auk_column src = c ? amounts : ids;
         column_storage *col = &input->columns[c];
         memcpy(col->values + input->rows, src.values, n * sizeof(int64_t));
         for (size_t i = 0; i < n; ++i) {
@@ -555,42 +555,42 @@ static teal_status collect(void *state, teal_column ids, teal_column amounts, si
         }
     }
     input->rows = needed;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status load_parquet(const char *path, size_t block_rows, selection *filter, teal_input **out,
-                                teal_error *error) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+static auk_status load_parquet(const char *path, size_t block_rows, selection *filter, auk_input **out,
+                                auk_error *error) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    if (!path || !block_rows) return TEAL_INVALID;
-    teal_input *input = calloc(1, sizeof(*input));
-    if (!input) return TEAL_NO_MEMORY;
-    teal_status rc =
+    if (!path || !block_rows) return AUK_INVALID;
+    auk_input *input = calloc(1, sizeof(*input));
+    if (!input) return AUK_NO_MEMORY;
+    auk_status rc =
         filter ? batches(path, filter, collect, input, error) : load(path, input, NULL, NULL, NULL, error);
-    if (rc == TEAL_OK) rc = teal_index_input(input, block_rows);
-    if (rc != TEAL_OK) teal_input_destroy(input);
+    if (rc == AUK_OK) rc = auk_index_input(input, block_rows);
+    if (rc != AUK_OK) auk_input_destroy(input);
     else *out = input;
     return rc;
 }
 
-teal_status teal_load_parquet(const char *path, size_t block_rows, teal_input **out, teal_error *error) {
+auk_status auk_load_parquet(const char *path, size_t block_rows, auk_input **out, auk_error *error) {
     return load_parquet(path, block_rows, NULL, out, error);
 }
 
-teal_status teal_load_parquet_range(const char *path, size_t block_rows, int64_t lo, int64_t hi, teal_input **out,
-                                    teal_parquet_stats *stats, teal_error *error) {
+auk_status auk_load_parquet_range(const char *path, size_t block_rows, int64_t lo, int64_t hi, auk_input **out,
+                                    auk_parquet_stats *stats, auk_error *error) {
     selection filter = {.lo = lo, .hi = hi};
-    teal_status rc = load_parquet(path, block_rows, &filter, out, error);
-    if (stats && rc == TEAL_OK) *stats = filter.stats;
+    auk_status rc = load_parquet(path, block_rows, &filter, out, error);
+    if (stats && rc == AUK_OK) *stats = filter.stats;
     return rc;
 }
 
-teal_status r_parquet(const char *path, teal_schema *schema, visitor emit, void *state) {
+auk_status r_parquet(const char *path, auk_schema *schema, visitor emit, void *state) {
     FILE *f = fopen(path, "rb");
-    if (!f) return TEAL_IO;
+    if (!f) return AUK_IO;
     typed_scan scan = {schema, emit, state};
-    teal_status rc = read_parquet(f, &scan, NULL, NULL, NULL, NULL, NULL);
-    if (fclose(f) && !rc) rc = TEAL_IO;
+    auk_status rc = read_parquet(f, &scan, NULL, NULL, NULL, NULL, NULL);
+    if (fclose(f) && !rc) rc = AUK_IO;
     return rc;
 }

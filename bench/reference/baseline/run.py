@@ -34,7 +34,7 @@ def main():
         out = Path(scratch) / 'driver.so'
         flags = ['-dynamiclib','-undefined','dynamic_lookup'] if sys.platform == 'darwin' else ['-shared']
         subprocess.run([os.environ.get('CXX', 'c++'), '-O3', '-std=c++17', '-fPIC', '-pthread',
-                        '-DTEAL_REFERENCE_LIBRARY', *flags, str(source), '-o', str(out)], check=True)
+                        '-DAUK_REFERENCE_LIBRARY', *flags, str(source), '-o', str(out)], check=True)
         driver = ctypes.CDLL(str(out))
         driver.run_baseline.argtypes = [ctypes.c_int, ctypes.c_int]
         driver.run_baseline.restype = ctypes.c_int

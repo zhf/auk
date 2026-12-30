@@ -1,18 +1,22 @@
-# Teal
+# Auk
+
+[aukdb.com](https://aukdb.com)
 
 **A small embedded analytical database built in C17 with [FTLC](https://rysana.com/ftlc).**
 
 **0.1.0-preview.25** adds transactions, UPDATE, DELETE, durable multi-table catalogs and native bindings for Python and Node.js. The DuckDB SQL profile matches 855 of 928 selected cases, including expected errors. See the [compatibility guide](docs/COMPATIBILITY.md) for scope and limitations.
 
+The executable is `auk`, the plan runtime is `auk-runtime` and both language packages are named `aukdb`. This release uses new C symbols, file extensions and binary signatures. Rebuild applications and saved plans. Export earlier databases to CSV or Parquet with their original reader, then import them with Auk.
+
 Use [the catalog](docs/CATALOG.md) to query CSV, typed Parquet, Arrow and native tables. Applications with known queries can [compile saved plans](docs/CATALOG.md#persist-and-run-without-a-sql-compiler) and ship the smaller runtime.
 
 ## Source layout
 
-The [Makefile](Makefile) lists the exact inputs for each executable and binding. Run `make help` for the commands below, or `make -Bn build/teal-runtime` to inspect the parser-free build.
+The [Makefile](Makefile) lists the exact inputs for each executable and binding. Run `make help` for the commands below, or `make -Bn build/auk-runtime` to inspect the parser-free build.
 
 | Directory | Responsibility |
 | --- | --- |
-| [include](include) | Public Teal, catalog and Arrow headers |
+| [include](include) | Public Auk, catalog and Arrow headers |
 | [src/range](src/range) | Two-column range kernel, prepared SQL, streaming, grouping and spill |
 | [src/io](src/io) | CSV and Parquet inputs, page decoding, positioned file access and disk lookup |
 | [src/storage](src/storage) | Single-table native snapshots, commit and recovery |
@@ -26,24 +30,24 @@ Private headers shared between modules remain in `src/` and `compat/duckdb/`. Th
 
 ## Start without a table
 
-Run `make doctor` and, if needed, `make bootstrap`. Build with `make all runtime`. In a full preview archive, use `./bin/teal` and `./bin/teal-runtime`.
+Run `make doctor` and, if needed, `make bootstrap`. Build with `make all runtime`. In a full preview archive, use `./bin/auk` and `./bin/auk-runtime`.
 
 ```sh
-./build/teal query --sql 'SELECT 6 * 7 AS answer' --header
-./build/teal query --dialect duckdb --sql \
+./build/auk query --sql 'SELECT 6 * 7 AS answer' --header
+./build/auk query --dialect duckdb --sql \
   'WITH t AS (SELECT 9223372036854775807 AS n UNION ALL SELECT 1) SELECT SUM(n) FROM t'
 ```
 
-The first query prints an `answer` header followed by `42`. The second returns `9223372036854775808`. The [DuckDB catalog profile](docs/CATALOG.md#scalar-queries-and-profiles) widens integral sums to signed 128-bit HUGEINT. Native BIGINT sums keep their checked final conversion. Both profiles run entirely inside Teal.
+The first query prints an `answer` header followed by `42`. The second returns `9223372036854775808`. The [DuckDB catalog profile](docs/CATALOG.md#scalar-queries-and-profiles) widens integral sums to signed 128-bit HUGEINT. Native BIGINT sums keep their checked final conversion. Both profiles run entirely inside Auk.
 
 ## Write tables from Python and Node.js
 
-Build the local [Python wheel](bindings/python/README.md) and [npm tarball](bindings/node/README.md) with the [binding toolchain](docs/TOOLCHAIN.md#python-and-nodejs-packages). Both packages embed Teal. Use separate calls for each SQL statement. An in-memory example in Python follows.
+Build the local [Python wheel](bindings/python/README.md) and [npm tarball](bindings/node/README.md) with the [binding toolchain](docs/TOOLCHAIN.md#python-and-nodejs-packages). Both packages embed Auk. Use separate calls for each SQL statement. An in-memory example in Python follows.
 
 ```python
-import tealdb
+import aukdb
 
-with tealdb.connect() as db:
+with aukdb.connect() as db:
     db.execute("CREATE TABLE readings(id INTEGER, value BIGINT)")
     with db.transaction():
         db.executemany("INSERT INTO readings VALUES (?, ?)", [(1, 10), (2, 12)])
@@ -52,7 +56,7 @@ with tealdb.connect() as db:
     print(db.execute("SELECT value FROM readings").fetchone())  # (13,)
 ```
 
-For durable tables use `tealdb.connect("readings.tdb")` in Python or `await require("tealdb").connect("readings.tdb")` in Node.js. The path names a Teal [catalog directory](docs/STORAGE.md#multi-table-catalogs). Close the database before opening it from another process. Use the in-memory mode for scratch data.
+For durable tables use `aukdb.connect("readings.aukdb")` in Python or `await require("aukdb").connect("readings.aukdb")` in Node.js. The path names a Auk [catalog directory](docs/STORAGE.md#multi-table-catalogs). Close the database before opening it from another process. Use the in-memory mode for scratch data.
 
 ## Run a DuckDB C client
 
@@ -60,11 +64,11 @@ The [example](examples/duckdb_client.c) uses `<duckdb.h>` to create an in-memory
 
 ```sh
 make duckdb-libs
-cc -std=c17 -Icompat/duckdb examples/duckdb_client.c build/compat/libteal_duckdb.a -pthread -lm -o build/client
+cc -std=c17 -Icompat/duckdb examples/duckdb_client.c build/compat/libauk_duckdb.a -pthread -lm -o build/client
 ./build/client
 ```
 
-The adapter exposes [151 C functions](compat/duckdb/duckdb.h), including named and positional parameters, typed getters, Appenders and data chunks. All queries run inside Teal. Use a single provider per process. The [adapter guide](compat/duckdb/README.md) covers supported SQL, conversions, memory ownership and the optional file registration API. Existing DuckDB database files, extensions, C++ classes and the full DuckDB ABI remain unsupported. The native CLI and saved-plan runtime omit the adapter.
+The adapter exposes [151 C functions](compat/duckdb/duckdb.h), including named and positional parameters, typed getters, Appenders and data chunks. All queries run inside Auk. Use a single provider per process. The [adapter guide](compat/duckdb/README.md) covers supported SQL, conversions, memory ownership and the optional file registration API. Existing DuckDB database files, extensions, C++ classes and the full DuckDB ABI remain unsupported. The native CLI and saved-plan runtime omit the adapter.
 
 Run `make duckdb-appender` for a [buffered insert example](examples/duckdb_appender.c). It stages four readings, closes the Appender and checks a filtered aggregate. [Appender ownership and errors](compat/duckdb/README.md#buffered-appends) describes when buffered rows become visible.
 
@@ -74,7 +78,7 @@ The adapter processes eligible expressions and joins in batches of 256 rows.
 
 For an ordered result, specify the keys and any desired tie-breaker. For example, `SELECT city, units FROM orders ORDER BY units DESC, city LIMIT 2` returns the two largest orders from the C example.
 
-Set `duckdb_set_config(config, "teal_workers", "8")` before `duckdb_open_ext` to allow up to eight workers for eligible resident queries and CSV imports. The default is one. Run `make compare-suite` for the focused queries and `make compare-appender` for buffered inserts.
+Set `duckdb_set_config(config, "auk_workers", "8")` before `duckdb_open_ext` to allow up to eight workers for eligible resident queries and CSV imports. The default is one. Run `make compare-suite` for the focused queries and `make compare-appender` for buffered inserts.
 
 ## Run the TPC-H workload
 
@@ -86,7 +90,7 @@ make tpch-check
 make bench-tpch
 ```
 
-Teal matched the ordered values of the 22 unmodified DuckDB 2.0.1 TPC-H queries at scale factors 0.001, 0.01, 0.1 and 1. With the compact C defaults, twelve queries return narrower decimal metadata. With `TEAL_WIDE_DECIMALS=1 make tpch-check`, all 22 match both values and types at SF 0.001. Use `make TPCH_FLAGS="--teal-workers 8" TPCH_SCALE=0.1 bench-tpch` to compare one and eight Teal workers, or `--matched-workers 8` for the same limit on both engines. These are local engineering measurements with no official TPC score.
+Auk matched the ordered values of the 22 unmodified DuckDB 2.0.1 TPC-H queries at scale factors 0.001, 0.01, 0.1 and 1. With the compact C defaults, twelve queries return narrower decimal metadata. With `AUK_WIDE_DECIMALS=1 make tpch-check`, all 22 match both values and types at SF 0.001. Use `make TPCH_FLAGS="--auk-workers 8" TPCH_SCALE=0.1 bench-tpch` to compare one and eight Auk workers, or `--matched-workers 8` for the same limit on both engines. These are local engineering measurements with no official TPC score.
 
 ## Query named tables
 
@@ -94,7 +98,7 @@ The [sales example](examples/revenue.sql) runs against two CSV files from the so
 
 ```sh
 make all runtime
-./build/teal query \
+./build/auk query \
   --table sales=examples/sales.csv --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' \
   --table stores=examples/stores.csv --schema stores=bigint,text \
   --sql "$(cat examples/revenue.sql)" --bind date:2026-01-01 --header
@@ -116,7 +120,7 @@ The full CLI and runtime-only preview archives are built and tested with `make p
 The [ranked sales query](examples/ranked_sales.sql) reads a derived table, counts distinct sale dates per city and retains the two highest revenue ranks. A tie at rank two can return more than two cities.
 
 ```sh
-./build/teal query --dialect duckdb \
+./build/auk query --dialect duckdb \
   --table sales=examples/sales.csv --schema 'sales=bigint,bigint,date,decimal(12,2),bigint' \
   --table stores=examples/stores.csv --schema stores=bigint,text \
   --sql "$(cat examples/ranked_sales.sql)" --bind date:2026-01-01 --bind 2 --header
@@ -137,7 +141,7 @@ Use a native Apple Silicon or Linux shell with Make and FTLC. The tests also nee
 ```sh
 make doctor
 make
-./build/teal query --input examples/events.csv \
+./build/auk query --input examples/events.csv \
   --sql "$(cat examples/range.sql)" --bind 3 --bind 7
 ```
 
@@ -152,29 +156,29 @@ WHERE event_id >= ? AND event_id < ?;
 Replace the aggregate with `COUNT(*)` for all four rows or `COUNT(amount)` for the three non-NULL amounts. You can also use two signed integer literals and omit both bindings.
 
 ```sh
-./build/teal query --input examples/events.csv \
+./build/auk query --input examples/events.csv \
   --sql 'SELECT COUNT(*) FROM events WHERE event_id >= 3 AND event_id < 7'
 ```
 
-For the original `--input` interface, the header must be exactly `event_id,amount`. By default, fields are signed 64-bit integers or empty for NULL. Numeric fields reject quoting and extra spaces. For quoted text, use [a text amount column](#join-timestamps-and-text). Teal validates the whole file before printing results. Invalid input or queries leave stdout empty and produce a diagnostic on stderr. The CLI also reports write failures and returns a nonzero exit code. See the [full contract](tests/SQL.md) for grammar, input and overflow rules.
+For the original `--input` interface, the header must be exactly `event_id,amount`. By default, fields are signed 64-bit integers or empty for NULL. Numeric fields reject quoting and extra spaces. For quoted text, use [a text amount column](#join-timestamps-and-text). Auk validates the whole file before printing results. Invalid input or queries leave stdout empty and produce a diagnostic on stderr. The CLI also reports write failures and returns a nonzero exit code. See the [full contract](tests/SQL.md) for grammar, input and overflow rules.
 
-The CLI uses 16,384-row blocks. Add `--no-prune` to scan every block. Run `./build/teal demo` and `./build/teal demo --no-prune` to see scan counts on the eight example rows with two-row blocks.
+The CLI uses 16,384-row blocks. Add `--no-prune` to scan every block. Run `./build/auk demo` and `./build/auk demo --no-prune` to see scan counts on the eight example rows with two-row blocks.
 
 ## Stream a file or pipe
 
 ```sh
-cat examples/events.csv | ./build/teal query --input - \
+cat examples/events.csv | ./build/auk query --input - \
   --sql 'SELECT COUNT(*), MIN(amount), MAX(amount), CAST(SUM(amount) AS BIGINT) FROM events'
 ```
 
 This prints `8,-7,120,306`. Without a range, every row contributes to `COUNT(*)`, including rows with a NULL event ID. The remaining aggregates ignore NULL amounts. Add the same range predicate as above to restrict the input.
 
-The CLI streams the primary CSV file in batches of up to 16,384 rows or reads one Parquet row group at a time. A join builds its lookup index once. By default the right table stays in memory. With `--spill`, Teal can stream both input files. Group totals, top-K candidates and join results survive batch boundaries. Output starts only after the final batch and successful result conversion. Creating or appending a native database still materializes the import before committing it.
+The CLI streams the primary CSV file in batches of up to 16,384 rows or reads one Parquet row group at a time. A join builds its lookup index once. By default the right table stays in memory. With `--spill`, Auk can stream both input files. Group totals, top-K candidates and join results survive batch boundaries. Output starts only after the final batch and successful result conversion. Creating or appending a native database still materializes the import before committing it.
 
 The [summary query](examples/summary.sql) keeps groups with at least three rows and counts only their non-NULL amounts.
 
 ```sh
-./build/teal query --input examples/events.csv --sql "$(cat examples/summary.sql)" --bind 3
+./build/auk query --input examples/events.csv --sql "$(cat examples/summary.sql)" --bind 3
 ```
 
 ```text
@@ -189,7 +193,7 @@ See the [streaming contract](tests/SQL.md#m6-streaming-and-aggregates) for detai
 The [measurement file](examples/measurements.csv) contains decimal amounts. The [expression query](examples/expressions.sql) returns each ID, twice the amount with NULL replaced by zero, a Boolean comparison and a conditional half amount. The filter keeps NULLs and removes zeros.
 
 ```sh
-./build/teal query --input examples/measurements.csv --amount-type double \
+./build/auk query --input examples/measurements.csv --amount-type double \
   --sql "$(cat examples/expressions.sql)" --bind 1 --bind 6
 ```
 
@@ -214,7 +218,7 @@ Use `--amount-type boolean` for true/false amounts. IDs remain BIGINT. DOUBLE am
 The [visits query](examples/visits.sql) joins [timestamps](examples/readings.csv) to [city names](examples/locations.csv). The two CSV amount types are independent. ID 1 has an explicit UTC offset, ID 3 has no timestamp or match, and ID 4 has two matches.
 
 ```sh
-./build/teal query --input examples/readings.csv --amount-type timestamp \
+./build/auk query --input examples/readings.csv --amount-type timestamp \
   --lookup examples/locations.csv --lookup-type text \
   --sql "$(cat examples/visits.sql)" --spill --stats
 ```
@@ -231,14 +235,14 @@ Use `--amount-type date` for calendar dates such as `2024-02-29`. SQL accepts `D
 ## Limit operator memory and spill to disk
 
 ```sh
-./build/teal query --input examples/events.csv \
+./build/auk query --input examples/events.csv \
   --sql 'SELECT event_id, COUNT(*) FROM events GROUP BY event_id' \
   --memory-limit 1024 --spill --stats
 ```
 
 This deliberately small budget forces a temporary run. The eight result rows go to stdout. The result count, number of initial runs and cumulative scratch bytes written go to stderr. The default operator and result budget is 64 MiB. Without `--spill`, an execution that cannot fit returns a resource error.
 
-With `--spill`, Teal streams a CSV or Parquet lookup into a private disk index before scanning the primary input. A native lookup stays in memory and can use a disk index if the hash table exceeds the budget. The `join_bytes` statistic measures the logical size of the disk index. Run `make bench-disk-join` to measure the extra I/O cost.
+With `--spill`, Auk streams a CSV or Parquet lookup into a private disk index before scanning the primary input. A native lookup stays in memory and can use a disk index if the hash table exceeds the budget. The `join_bytes` statistic measures the logical size of the disk index. Run `make bench-disk-join` to measure the extra I/O cost.
 
 Grouped aggregates, top-K and projected rows can also spill to disk. Distinct text retained for groups, extrema and top-K must still fit the budget. Input batches, resident tables, expression state and fixed I/O buffers use additional memory. Set `TMPDIR` to a local directory with enough space.
 
@@ -248,20 +252,20 @@ Use a fresh destination. The following commands create a native database, append
 
 ```sh
 dir=$(mktemp -d)
-./build/teal create "$dir/events.teal" --input examples/events.csv
-./build/teal append "$dir/events.teal" --input examples/events.csv
-./build/teal info "$dir/events.teal"
-./build/teal query --input "$dir/events.teal" --sql "$(cat examples/range.sql)" --bind 3 --bind 7
+./build/auk create "$dir/events.auk" --input examples/events.csv
+./build/auk append "$dir/events.auk" --input examples/events.csv
+./build/auk info "$dir/events.auk"
+./build/auk query --input "$dir/events.auk" --sql "$(cat examples/range.sql)" --bind 3 --bind 7
 ```
 
-The result is `234` across 16 stored rows in generation 2. Omit `--input` on create for an empty table. Use `teal export DB` to write CSV to stdout or `teal compact DB --output NEW_DB` to create a validated copy. Neither create nor compact overwrites a path. A `.teal` file can serve as either input to a join.
+The result is `234` across 16 stored rows in generation 2. Omit `--input` on create for an empty table. Use `auk export DB` to write CSV to stdout or `auk compact DB --output NEW_DB` to create a validated copy. Neither create nor compact overwrites a path. A `.auk` file can serve as either input to a join.
 
 For a typed database, specify the amount type at creation. Subsequent CSV appends and native queries use the stored type. The following commands use the same temporary directory.
 
 ```sh
-./build/teal create "$dir/readings.teal" --amount-type timestamp
-./build/teal append "$dir/readings.teal" --input examples/readings.csv
-./build/teal query --input "$dir/readings.teal" --sql 'SELECT MAX(amount) FROM events'
+./build/auk create "$dir/readings.auk" --amount-type timestamp
+./build/auk append "$dir/readings.auk" --input examples/readings.csv
+./build/auk query --input "$dir/readings.auk" --sql 'SELECT MAX(amount) FROM events'
 ```
 
 The result is `2024-03-01T00:00:00.000000Z`. BIGINT files retain format 1. Format 2 stores DOUBLE, BOOLEAN, TEXT, DATE or TIMESTAMP amounts.
@@ -273,7 +277,7 @@ The database has an exclusive file lock and one serialized writer. Readers in th
 The [grouping example](examples/group.sql) groups the eight sample rows by `event_id % 3`. Each line gives the group key, sum, row count and non-NULL amount count. Group 2 has three rows and two amounts.
 
 ```sh
-./build/teal query --input examples/events.csv --sql "$(cat examples/group.sql)" --bind 1 --bind 9
+./build/auk query --input examples/events.csv --sql "$(cat examples/group.sql)" --bind 1 --bind 9
 ```
 
 ```text
@@ -285,7 +289,7 @@ The [grouping example](examples/group.sql) groups the eight sample rows by `even
 The [top-K example](examples/top.sql) orders amounts from highest to lowest and breaks ties by ascending event ID. The third binding sets the result limit.
 
 ```sh
-./build/teal query --input examples/events.csv --sql "$(cat examples/top.sql)" \
+./build/auk query --input examples/events.csv --sql "$(cat examples/top.sql)" \
   --bind 1 --bind 9 --bind 3
 ```
 
@@ -302,7 +306,7 @@ Both forms accept the same optional range filter. Results have comma-separated v
 Use `--lookup` for a second table with a BIGINT event ID. Its CSV amount defaults to BIGINT. The [join example](examples/join.sql) groups event amounts by the matching lookup value.
 
 ```sh
-./build/teal query --input examples/events.csv --lookup examples/lookup.csv \
+./build/auk query --input examples/events.csv --lookup examples/lookup.csv \
   --sql "$(cat examples/join.sql)" --bind 1 --bind 9
 ```
 
@@ -325,116 +329,116 @@ ID 6 matches two lookup rows, so its amount contributes to both groups. An unmat
 
 ## Parquet and SQL profiles
 
-Both paths accept `.parquet` files independently. Use `--format parquet` to override the primary file's suffix. Teal reads flat signed INT64 columns named `event_id` and `amount` from uncompressed or Snappy files. It seeks to the footer, reads the required column chunks and indexes each batch. The [file contract](tests/SQL.md#m3-files-and-joins) lists the supported encodings and limits.
+Both paths accept `.parquet` files independently. Use `--format parquet` to override the primary file's suffix. Auk reads flat signed INT64 columns named `event_id` and `amount` from uncompressed or Snappy files. It seeks to the footer, reads the required column chunks and indexes each batch. The [file contract](tests/SQL.md#m3-files-and-joins) lists the supported encodings and limits.
 
 For single-table Parquet queries with an event-ID range, `--parquet-pushdown` decodes keys first and skips the amount payload of any row group with no matching IDs. For example, given a local Parquet file with those columns, run
 
 ```sh
-./build/teal query --input events.parquet --parquet-pushdown \
+./build/auk query --input events.parquet --parquet-pushdown \
   --sql "$(cat examples/range.sql)" --bind 3 --bind 7
 ```
 
-This opt-in path skips reading, decompressing and validating unused amount payloads. Leave the option off for full validation. Embedders can call `teal_load_parquet_range` to load a fixed half-open interval and inspect the input row count, selected row count and skipped amount chunks in `teal_parquet_stats`. Use the ordinary loader to reuse a complete table with unrelated bounds.
+This opt-in path skips reading, decompressing and validating unused amount payloads. Leave the option off for full validation. Embedders can call `auk_load_parquet_range` to load a fixed half-open interval and inspect the input row count, selected row count and skipped amount chunks in `auk_parquet_stats`. Use the ordinary loader to reuse a complete table with unrelated bounds.
 
 For the two-column `--input` interface, the default `native` syntax uses `?`. Both source profiles accept `SUM(amount)::BIGINT` and consecutive parameters starting at `$1`. The DuckDB profile also accepts `?`. The PostgreSQL profile defaults to NULLs first on descending order. Quote SQL containing dollar signs with single quotes in the shell.
 
 ```sh
-./build/teal --dialect postgres query --input examples/events.csv \
+./build/auk --dialect postgres query --input examples/events.csv \
   --sql 'SELECT SUM(amount)::BIGINT FROM events WHERE event_id >= $1 AND event_id < $2' \
   --bind 3 --bind 7
 ```
 
-This prints `117`. The [tested profiles](tests/SQL.md#source-profiles) cover a small subset of the two SQL dialects. Teal does all execution locally and needs no external database or runtime.
+This prints `117`. The [tested profiles](tests/SQL.md#source-profiles) cover a small subset of the two SQL dialects. Auk does all execution locally and needs no external database or runtime.
 
-## Embed Teal
+## Embed Auk
 
-For named tables, use [the catalog C API](include/teal_catalog.h) and optional [Arrow C interface](include/teal_arrow.h). The [embedded example](docs/CATALOG.md#embedded-execution) returns an independently owned result. The [toolchain guide](docs/TOOLCHAIN.md#source-lists) lists the source sets for interactive and saved-plan execution.
+For named tables, use [the catalog C API](include/auk_catalog.h) and optional [Arrow C interface](include/auk_arrow.h). The [embedded example](docs/CATALOG.md#embedded-execution) returns an independently owned result. The [toolchain guide](docs/TOOLCHAIN.md#source-lists) lists the source sets for interactive and saved-plan execution.
 
 ### Embed the two-column range engine
 
-Compile `src/range/range.c`, `src/range/types.c`, `src/range/sql.c`, `src/range/expr.c`, `src/range/rows.c`, `src/range/join.c`, `src/range/spill.c`, `src/io/file.c`, `src/io/disk_join.c` and your application together with `-Iinclude -Isrc`. Add `src/io/input.c` for CSV and owned inputs. Native databases and Parquet also need `src/io/checksum.c` and POSIX thread support. Add `src/storage/storage.c` and `src/storage/snapshot.c` for native files, and `src/io/parquet.c` and `src/io/pages.c` for Parquet. For one-shot `teal_query_file` execution, include both file adapters and `src/range/stream.c` alongside the SQL engine. The [public header](include/teal.h) is valid C and C++. This example executes one statement twice.
+Compile `src/range/range.c`, `src/range/types.c`, `src/range/sql.c`, `src/range/expr.c`, `src/range/rows.c`, `src/range/join.c`, `src/range/spill.c`, `src/io/file.c`, `src/io/disk_join.c` and your application together with `-Iinclude -Isrc`. Add `src/io/input.c` for CSV and owned inputs. Native databases and Parquet also need `src/io/checksum.c` and POSIX thread support. Add `src/storage/storage.c` and `src/storage/snapshot.c` for native files, and `src/io/parquet.c` and `src/io/pages.c` for Parquet. For one-shot `auk_query_file` execution, include both file adapters and `src/range/stream.c` alongside the SQL engine. The [public header](include/auk.h) is valid C and C++. This example executes one statement twice.
 
 ```c
-#include "teal.h"
+#include "auk.h"
 
-teal_status two_sums(const teal_table *table, teal_result results[2], teal_error *error) {
+auk_status two_sums(const auk_table *table, auk_result results[2], auk_error *error) {
     const char sql[] = "SELECT CAST(SUM(amount) AS BIGINT) FROM events "
                        "WHERE event_id >= ? AND event_id < ?";
     const int64_t ranges[2][2] = {{3, 7}, {1, 3}};
-    teal_statement *s = NULL;
-    teal_status rc = teal_prepare(table, sql, sizeof(sql) - 1, &s, error);
-    for (size_t i = 0; i < 2 && rc == TEAL_OK; ++i)
-        rc = teal_execute(s, ranges[i], 2, true, &results[i]);
-    teal_release(s);
+    auk_statement *s = NULL;
+    auk_status rc = auk_prepare(table, sql, sizeof(sql) - 1, &s, error);
+    for (size_t i = 0; i < 2 && rc == AUK_OK; ++i)
+        rc = auk_execute(s, ranges[i], 2, true, &results[i]);
+    auk_release(s);
     return rc;
 }
 ```
 
-- `teal_table_create` borrows the caller's columns and optional validity bitmaps. Keep them unchanged until after `teal_table_destroy`.
-- `teal_load_csv` or `teal_load_parquet` returns a `teal_input` that owns its columns and index. Borrow its table with `teal_input_table`. Release statements first, then call `teal_input_destroy` once.
-- `teal_prepare` reads exactly the supplied byte count. You can free the SQL immediately. A statement borrows its table and retains no execution parameters. Literal queries take `NULL, 0` for the bindings.
-- Read `teal_result` only on `TEAL_OK`. Check `is_null` before using `value`. The result includes rows matched and scanned, blocks considered and blocks skipped. A failed execution leaves the statement reusable.
-- `teal_status_string` describes the returned status. Preparation and loading accept an optional `teal_error` with a static message and a zero-based SQL byte offset or one-based CSV row and field. Row 1 is the header.
+- `auk_table_create` borrows the caller's columns and optional validity bitmaps. Keep them unchanged until after `auk_table_destroy`.
+- `auk_load_csv` or `auk_load_parquet` returns a `auk_input` that owns its columns and index. Borrow its table with `auk_input_table`. Release statements first, then call `auk_input_destroy` once.
+- `auk_prepare` reads exactly the supplied byte count. You can free the SQL immediately. A statement borrows its table and retains no execution parameters. Literal queries take `NULL, 0` for the bindings.
+- Read `auk_result` only on `AUK_OK`. Check `is_null` before using `value`. The result includes rows matched and scanned, blocks considered and blocks skipped. A failed execution leaves the statement reusable.
+- `auk_status_string` describes the returned status. Preparation and loading accept an optional `auk_error` with a static message and a zero-based SQL byte offset or one-based CSV row and field. Row 1 is the header.
 
-Use `teal_prepare_ex(events, lookup, dialect, sql, length, &statement, &error)` for joins or a source profile. Pass a NULL lookup for a single table. Both table pointers are borrowed through statement release. Choose `TEAL_NATIVE`, `TEAL_DUCKDB_2` or `TEAL_POSTGRES_18`. Use `teal_execute_rows` or `teal_execute_cursor` for joins, including a scalar sum or count.
+Use `auk_prepare_ex(events, lookup, dialect, sql, length, &statement, &error)` for joins or a source profile. Pass a NULL lookup for a single table. Both table pointers are borrowed through statement release. Choose `AUK_NATIVE`, `AUK_DUCKDB_2` or `AUK_POSTGRES_18`. Use `auk_execute_rows` or `auk_execute_cursor` for joins, including a scalar sum or count.
 
-For native reads, acquire a handle with `teal_db_snapshot`, pass `teal_snapshot_table` to prepare and keep the handle alive until statement release. Use `teal_snapshot_release` to drop that reference. [The storage guide](docs/STORAGE.md#embedded-lifetime) shows how to keep a snapshot after releasing the file lock.
+For native reads, acquire a handle with `auk_db_snapshot`, pass `auk_snapshot_table` to prepare and keep the handle alive until statement release. Use `auk_snapshot_release` to drop that reference. [The storage guide](docs/STORAGE.md#embedded-lifetime) shows how to keep a snapshot after releasing the file lock.
 
 ### One-shot file queries
 
 ```c
-teal_status summary(const char *path, teal_rows *out, teal_error *error) {
+auk_status summary(const char *path, auk_rows *out, auk_error *error) {
     const char sql[] = "SELECT COUNT(*), MIN(amount), MAX(amount) FROM events";
-    const teal_file_options options = {
-        .max_bytes = TEAL_DEFAULT_QUERY_BYTES, .dialect = TEAL_NATIVE,
-        .format = TEAL_CSV, .prune = true
+    const auk_file_options options = {
+        .max_bytes = AUK_DEFAULT_QUERY_BYTES, .dialect = AUK_NATIVE,
+        .format = AUK_CSV, .prune = true
     };
-    return teal_query_file(path, &options, sql, sizeof(sql) - 1, NULL, 0, out, error);
+    return auk_query_file(path, &options, sql, sizeof(sql) - 1, NULL, 0, out, error);
 }
 ```
 
-Use `TEAL_PARQUET` for seekable Parquet files and `TEAL_CSV` for CSV files or `"-"` on stdin. The optional `lookup` is borrowed during the call. The caller owns the returned rows. Use `teal_load_csv` or `teal_load_parquet` when you want a full table for repeated prepared queries.
+Use `AUK_PARQUET` for seekable Parquet files and `AUK_CSV` for CSV files or `"-"` on stdin. The optional `lookup` is borrowed during the call. The caller owns the returned rows. Use `auk_load_csv` or `auk_load_parquet` when you want a full table for repeated prepared queries.
 
 ### Multi-row C results
 
-Use `teal_execute_rows` for any prepared statement. Use the allocation-free `teal_execute` for a single BIGINT aggregate on a single table. Scalar lists use `teal_execute_rows` and return one row. The example below uses the three placeholders in [top.sql](examples/top.sql). The caller owns the returned rows.
+Use `auk_execute_rows` for any prepared statement. Use the allocation-free `auk_execute` for a single BIGINT aggregate on a single table. Scalar lists use `auk_execute_rows` and return one row. The example below uses the three placeholders in [top.sql](examples/top.sql). The caller owns the returned rows.
 
 ```c
-teal_status highest_three(const teal_statement *top, teal_rows *out) {
+auk_status highest_three(const auk_statement *top, auk_rows *out) {
     const int64_t values[] = {1, 9, 3};
-    return teal_execute_rows(top, values, 3, true, TEAL_DEFAULT_QUERY_BYTES, out);
+    return auk_execute_rows(top, values, 3, true, AUK_DEFAULT_QUERY_BYTES, out);
 }
 ```
 
-Read `out->row_count` rows and `out->column_count` columns. In row `r`, bit `j` of `r.nulls` marks column `j` as NULL. Only BIGINT values can be read directly from `r.values[j]`. For typed access, call `teal_row_value(&r, j, out->types[j], &value)` and check `value.is_null` before using `value.as.bigint`, `value.as.real`, `value.as.boolean`, `value.as.text`, `value.as.days` or `value.as.micros`. Text in a materialized result stays valid until `teal_rows_destroy`. Dates count days and timestamps count microseconds from the Unix epoch. Use `teal_parse_temporal` and `teal_format_temporal` for conversion. Results also carry block and row counters. `rows_matched` counts qualifying input rows before grouping or limiting. Rows survive statement and table destruction. Call `teal_rows_destroy(out)` before reusing the output or leaving scope.
+Read `out->row_count` rows and `out->column_count` columns. In row `r`, bit `j` of `r.nulls` marks column `j` as NULL. Only BIGINT values can be read directly from `r.values[j]`. For typed access, call `auk_row_value(&r, j, out->types[j], &value)` and check `value.is_null` before using `value.as.bigint`, `value.as.real`, `value.as.boolean`, `value.as.text`, `value.as.days` or `value.as.micros`. Text in a materialized result stays valid until `auk_rows_destroy`. Dates count days and timestamps count microseconds from the Unix epoch. Use `auk_parse_temporal` and `auk_format_temporal` for conversion. Results also carry block and row counters. `rows_matched` counts qualifying input rows before grouping or limiting. Rows survive statement and table destruction. Call `auk_rows_destroy(out)` before reusing the output or leaving scope.
 
-Readers can share immutable tables and statements with independent bindings and outputs. Join all readers before releasing a shared statement. The byte budget is per execution and covers the join hash index, group storage, heap and output rows. The CLI uses 64 MiB. Input columns and indexes are separate. A query exceeding its budget returns `TEAL_RESOURCE_LIMIT` with an empty result. Top-K retains at most K candidates.
+Readers can share immutable tables and statements with independent bindings and outputs. Join all readers before releasing a shared statement. The byte budget is per execution and covers the join hash index, group storage, heap and output rows. The CLI uses 64 MiB. Input columns and indexes are separate. A query exceeding its budget returns `AUK_RESOURCE_LIMIT` with an empty result. Top-K retains at most K candidates.
 
 ### Typed inputs and spill cursors
 
-Use `teal_table_create_typed` to borrow the event IDs and copy a typed array of amount values. Each non-NULL amount must match the declared column type. Use `teal_load_csv_typed` to materialize typed CSV or set `teal_file_options.amount_type` when streaming. Zero-initialize options to keep BIGINT as the default. The typed table owns a copy of each non-NULL text value. Use `teal_db_create_typed` to persist the schema, even for an empty table. The two-column Parquet adapter remains BIGINT-only. Recompile C and C++ clients with the updated header.
+Use `auk_table_create_typed` to borrow the event IDs and copy a typed array of amount values. Each non-NULL amount must match the declared column type. Use `auk_load_csv_typed` to materialize typed CSV or set `auk_file_options.amount_type` when streaming. Zero-initialize options to keep BIGINT as the default. The typed table owns a copy of each non-NULL text value. Use `auk_db_create_typed` to persist the schema, even for an empty table. The two-column Parquet adapter remains BIGINT-only. Recompile C and C++ clients with the updated header.
 
-`teal_execute_cursor` and `teal_query_file_cursor` opt into spill. Cursor creation completes the scan and result validation. The cursor owns the result and may outlive the statement and tables. Read batches until the returned count is zero. Close the cursor after use, including after a failed read. For example, this function consumes a prepared statement without retaining output rows.
+`auk_execute_cursor` and `auk_query_file_cursor` opt into spill. Cursor creation completes the scan and result validation. The cursor owns the result and may outlive the statement and tables. Read batches until the returned count is zero. Close the cursor after use, including after a failed read. For example, this function consumes a prepared statement without retaining output rows.
 
 ```c
-teal_status read_batches(const teal_statement *s, const int64_t *args, size_t count,
+auk_status read_batches(const auk_statement *s, const int64_t *args, size_t count,
                           size_t *rows_seen) {
-    teal_cursor *cursor = NULL;
+    auk_cursor *cursor = NULL;
     *rows_seen = 0;
-    teal_status rc = teal_execute_cursor(s, args, count, true, 65536, &cursor);
-    if (rc != TEAL_OK) return rc;
-    teal_row rows[64];
+    auk_status rc = auk_execute_cursor(s, args, count, true, 65536, &cursor);
+    if (rc != AUK_OK) return rc;
+    auk_row rows[64];
     size_t n;
-    while ((rc = teal_cursor_read(cursor, rows, 64, &n)) == TEAL_OK && n)
+    while ((rc = auk_cursor_read(cursor, rows, 64, &n)) == AUK_OK && n)
         *rows_seen += n;
-    teal_cursor_close(cursor);
+    auk_cursor_close(cursor);
     return rc;
 }
 ```
 
-Text returned by `teal_cursor_read` is borrowed until the next read or close. Copy it before advancing. Use `teal_cursor_metadata(cursor)` for result types, scan counters and spill measurements. See the [typed C tests](tests/typed_test.c) for examples that retain and inspect individual values.
+Text returned by `auk_cursor_read` is borrowed until the next read or close. Copy it before advancing. Use `auk_cursor_metadata(cursor)` for result types, scan counters and spill measurements. See the [typed C tests](tests/typed_test.c) for examples that retain and inspect individual values.
 
-For repeated disk-backed joins, use `teal_disk_lookup_open` with CSV or Parquet and pass `teal_disk_lookup_table` as the right table. Include the file adapters and `src/range/stream.c`. Release all borrowing statements before `teal_disk_lookup_destroy`. The [schema tests](tests/schema_test.c) exercise both modes and their lifetimes.
+For repeated disk-backed joins, use `auk_disk_lookup_open` with CSV or Parquet and pass `auk_disk_lookup_table` as the right table. Include the file adapters and `src/range/stream.c`. Release all borrowing statements before `auk_disk_lookup_destroy`. The [schema tests](tests/schema_test.c) exercise both modes and their lifetimes.
 
 ## Verify and measure
 
@@ -453,7 +457,7 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make bench-transactions` | Time prepared changes, commit, rollback and memory retention |
 | `make conformance-test` | Offline checks for the SQLLogicTest reader, pinned inputs, comparator and regression gate |
 | `make duckdb-compat` | FTLC client and lifetime checks plus host libraries and 12 upstream C API cases |
-| `make duckdb-reference` | Run [the same compiled clients](tests/duckdb_api/compare.py) against DuckDB 2.0.1 and Teal |
+| `make duckdb-reference` | Run [the same compiled clients](tests/duckdb_api/compare.py) against DuckDB 2.0.1 and Auk |
 | `make package-duckdb` | Extract the adapter archive and build a client against each library |
 | `make bench-duckdb-api` | FTLC adapter preparation, then bind, execute, fetch and release |
 | `make duckdb-appender` | Build and run the C Appender example |
@@ -464,7 +468,7 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make compare-appender` | Compare buffered row and chunk inserts with DuckDB |
 | `make compare-suite` | [All six C API comparisons](bench/compare_api.py), with a combined CSV summary |
 | `make bench-analytics-api` | Standalone DISTINCT, ranking, offsets, frames and joined counts |
-| `make compare-analytics-api` | Compare the analytical C client across Teal and DuckDB |
+| `make compare-analytics-api` | Compare the analytical C client across Auk and DuckDB |
 | `make bench-order-api` | Standalone FTLC sort and top-K correctness and timing checks |
 | `make compare-order-api` | [Compare ordered results](bench/order_api.c) using one C client across providers |
 | `make bench-text-memory` | Resident storage for repeated and unique UTF-8 labels |
@@ -473,8 +477,8 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make bench-numeric-api` | Check DOUBLE, DECIMAL and fixed-width projections with FTLC |
 | `make compare-numeric-api` | [Numeric execution and retrieval costs](bench/numeric_api.c) across providers |
 | `make bench-batch-api` | Check the standalone FTLC expression, grouping and join workloads |
-| `make compare-batch-api` | [Batch execution comparison](bench/batch_api.c) with DuckDB and an optional earlier Teal library |
-| `make compare-duckdb-api` | [Same C client](bench/duckdb_api.c) against the Teal and DuckDB libraries, with a standalone FTLC control |
+| `make compare-batch-api` | [Batch execution comparison](bench/batch_api.c) with DuckDB and an optional earlier Auk library |
+| `make compare-duckdb-api` | [Same C client](bench/duckdb_api.c) against the Auk and DuckDB libraries, with a standalone FTLC control |
 | `make conformance` | [DuckDB 2.0.1 reference replay](tests/conformance/runner.py) and per-case report under `build/conformance/` |
 | `make test` | [Range](tests/range_test.c), [SQL and CSV](tests/sql_test.c), [multi-row](tests/rows_test.c), [join](tests/join_test.c), [storage](tests/storage_test.c), [stream](tests/stream_test.c), [typed](tests/typed_test.c), [schema](tests/schema_test.c) and [catalog](tests/catalog_test.c) C tests |
 | `make runtime` | Saved-plan runner without the SQL compiler |

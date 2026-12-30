@@ -1,8 +1,8 @@
-/* Optional Teal compatibility API. Types and declarations are a subset
+/* Optional Auk compatibility API. Types and declarations are a subset
  * of DuckDB 2.0.1's duckdb.h, copyright Stichting DuckDB Foundation.
  * See the accompanying DUCKDB-LICENSE. Only declared functions are provided. */
-#ifndef TEAL_DUCKDB_H
-#define TEAL_DUCKDB_H
+#ifndef AUK_DUCKDB_H
+#define AUK_DUCKDB_H
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

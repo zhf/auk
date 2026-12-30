@@ -1,5 +1,5 @@
 'use strict';
-const {connect,decimal} = require('tealdb');
+const {connect,decimal} = require('aukdb');
 const assert = require('node:assert/strict');
 (async () => {
   const conn = await connect(process.argv[2]);

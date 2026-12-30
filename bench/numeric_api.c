@@ -3,10 +3,10 @@
 #include "api_client.h"
 #include <string.h>
 
-#ifndef TEAL_API_CALLS
-#define TEAL_API_CALLS 20
+#ifndef AUK_API_CALLS
+#define AUK_API_CALLS 20
 #endif
-enum { ROWS = 131072, WIDTH = 65536, WARM = 4, N = TEAL_API_CALLS };
+enum { ROWS = 131072, WIDTH = 65536, WARM = 4, N = AUK_API_CALLS };
 _Static_assert(N > 0 && N <= 10000, "numeric calls must be between 1 and 10000");
 
 #define FILTER " FROM facts WHERE id>=? AND id<?"

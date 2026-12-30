@@ -1,67 +1,67 @@
 # Native storage, formats 1 and 2
 
-A `.teal` file holds one append-only table with a nullable BIGINT `event_id` and a nullable `amount` of one declared type. The SQL engine can use it as either side of a join. There are no stored queries, schema changes, updates or deletes. The file format is experimental. Use CSV export for interchange and keep a backup of important inputs.
+A `.auk` file holds one append-only table with a nullable BIGINT `event_id` and a nullable `amount` of one declared type. The SQL engine can use it as either side of a join. There are no stored queries, schema changes, updates or deletes. The file format is experimental. Use CSV export for interchange and keep a backup of important inputs.
 
 ## Create, append and read
 
 ```sh
 make
 dir=$(mktemp -d)
-./build/teal create "$dir/events.teal" --input examples/events.csv
-./build/teal append "$dir/events.teal" --input examples/events.csv
-./build/teal info "$dir/events.teal"
-./build/teal query --input "$dir/events.teal" --sql "$(cat examples/range.sql)" --bind 3 --bind 7
-./build/teal compact "$dir/events.teal" --output "$dir/packed.teal"
-./build/teal export "$dir/packed.teal" > "$dir/rows.csv"
+./build/auk create "$dir/events.auk" --input examples/events.csv
+./build/auk append "$dir/events.auk" --input examples/events.csv
+./build/auk info "$dir/events.auk"
+./build/auk query --input "$dir/events.auk" --sql "$(cat examples/range.sql)" --bind 3 --bind 7
+./build/auk compact "$dir/events.auk" --output "$dir/packed.auk"
+./build/auk export "$dir/packed.auk" > "$dir/rows.csv"
 ```
 
-The database starts at generation 1. Omitting the initial input creates an empty table. Each successful append commits one batch as a new generation, including an empty batch. The example above has 16 rows in two segments at generation 2 and returns `234`. Compaction creates an independent generation 1 with the same rows in one segment. Export writes the CSV header, canonical values and empty fields for NULL. Always direct export to a different path, since shell redirection can truncate the destination before Teal runs.
+The database starts at generation 1. Omitting the initial input creates an empty table. Each successful append commits one batch as a new generation, including an empty batch. The example above has 16 rows in two segments at generation 2 and returns `234`. Compaction creates an independent generation 1 with the same rows in one segment. Export writes the CSV header, canonical values and empty fields for NULL. Always direct export to a different path, since shell redirection can truncate the destination before Auk runs.
 
 ### Choose a schema
 
 ```sh
-./build/teal create "$dir/locations.teal" --amount-type text
-./build/teal append "$dir/locations.teal" --input examples/locations.csv
-./build/teal info "$dir/locations.teal"
-./build/teal export "$dir/locations.teal"
+./build/auk create "$dir/locations.auk" --amount-type text
+./build/auk append "$dir/locations.auk" --input examples/locations.csv
+./build/auk info "$dir/locations.auk"
+./build/auk export "$dir/locations.auk"
 ```
 
 Create chooses BIGINT by default. It also accepts `--amount-type` with an initial CSV. CSV append uses the stored type. Explicit mismatches and incompatible source tables fail before publication. A native source can supply its own schema on create. Compaction preserves the type. For format 2, `info` includes the version and amount type. Export uses [the typed CSV rules](../tests/SQL.md#m8-typed-inputs-and-disk-joins). Keep the type alongside an exported CSV because the header does not encode it.
 
 Creation and compaction refuse to overwrite existing paths. Both operations stage a new file in the destination directory, commit and validate it, then publish it by creating the final hard link. A process killed during creation may leave a file ending in `.tmp.XXXXXX` with six random characters. Inspect it only after the writer exits. Startup ignores staging files.
 
-Inputs ending in `.teal` use native storage. The existing `.parquet` suffix selects Parquet and other names select CSV. Use `--format teal` to read a primary input with another suffix. The `create` and `append` commands fully load and validate their input before publishing changes. An input cannot simultaneously be its own append destination.
+Inputs ending in `.auk` use native storage. The existing `.parquet` suffix selects Parquet and other names select CSV. Use `--format auk` to read a primary input with another suffix. The `create` and `append` commands fully load and validate their input before publishing changes. An input cannot simultaneously be its own append destination.
 
 ## Streaming catalog reads
 
-Register an existing `.teal` file with `--table events=PATH` or `teal_catalog_file`. Registration pins the exclusive file lock and the validated manifest through catalog destruction. It applies the same root, history and segment checks as normal open, including fallback to a complete prior commit. Each scan reads and validates one segment at a time, with private buffers per reader. The manifest, largest segment and scratch buffers must fit. This trades a second payload read for smaller resident memory. Inspect `teal_catalog_info` for recovery status. The CLI prints recovery and tail warnings to stderr.
+Register an existing `.auk` file with `--table events=PATH` or `auk_catalog_file`. Registration pins the exclusive file lock and the validated manifest through catalog destruction. It applies the same root, history and segment checks as normal open, including fallback to a complete prior commit. Each scan reads and validates one segment at a time, with private buffers per reader. The manifest, largest segment and scratch buffers must fit. This trades a second payload read for smaller resident memory. Inspect `auk_catalog_info` for recovery status. The CLI prints recovery and tail warnings to stderr.
 
-For arbitrary named schemas, [packed tables](CATALOG.md#persist-and-run-without-a-sql-compiler) support immutable streaming reads. Their `.tpack` files have a separate format and lifecycle. The commit protocol below applies to `.teal` databases.
+For arbitrary named schemas, [packed tables](CATALOG.md#persist-and-run-without-a-sql-compiler) support immutable streaming reads. Their `.aukpack` files have a separate format and lifecycle. The commit protocol below applies to `.auk` databases.
 
 ## Embedded lifetime
 
-Compile `src/storage/storage.c` and `src/storage/snapshot.c` with `src/range/range.c`, `src/range/types.c`, `src/io/input.c` and `src/io/checksum.c`. Add the [SQL sources](../README.md#embed-teal) for arbitrary statements within the supported grammar. Use POSIX threads in a host compiler build. The [public interface](../include/teal.h) keeps storage handles opaque.
+Compile `src/storage/storage.c` and `src/storage/snapshot.c` with `src/range/range.c`, `src/range/types.c`, `src/io/input.c` and `src/io/checksum.c`. Add the [SQL sources](../README.md#embed-auk) for arbitrary statements within the supported grammar. Use POSIX threads in a host compiler build. The [public interface](../include/auk.h) keeps storage handles opaque.
 
 ```c
-#include "teal.h"
+#include "auk.h"
 
-teal_status read_generation(const char *path, teal_snapshot **out, teal_error *error) {
-    teal_db *db = NULL;
+auk_status read_generation(const char *path, auk_snapshot **out, auk_error *error) {
+    auk_db *db = NULL;
     *out = NULL;
-    teal_status rc = teal_db_open(path, false, &db, error);
-    if (rc == TEAL_OK) rc = teal_db_snapshot(db, out);
-    teal_db_close(db);
+    auk_status rc = auk_db_open(path, false, &db, error);
+    if (rc == AUK_OK) rc = auk_db_snapshot(db, out);
+    auk_db_close(db);
     return rc;
 }
 ```
 
-- `teal_db_create` creates a BIGINT database. Use `teal_db_create_typed(path, initial, amount_type, block_rows, &db, &error)` for an explicit schema. Both return a writable handle. The initial table can be NULL. `teal_db_open` takes a writable flag. Both acquire an exclusive, nonblocking advisory lock until `teal_db_close`. A second opener receives `TEAL_BUSY` even for a read-only open.
-- `teal_db_append` borrows its batch only during the call. Writes serialize. A successful append publishes the new snapshot after the final file flush. A brief separate mutex protects publication and reference acquisition. Already pinned readers need no writer lock to run.
-- `teal_db_snapshot` pins the latest published generation. Inspect `teal_snapshot_info` for the amount type, recovery, generation, block size, rows, segment count and trailing bytes observed at load. Pass `teal_snapshot_table` to the ordinary query APIs. Release every borrowing statement before `teal_snapshot_release`. Reacquire a snapshot and prepare against it to see a later commit.
+- `auk_db_create` creates a BIGINT database. Use `auk_db_create_typed(path, initial, amount_type, block_rows, &db, &error)` for an explicit schema. Both return a writable handle. The initial table can be NULL. `auk_db_open` takes a writable flag. Both acquire an exclusive, nonblocking advisory lock until `auk_db_close`. A second opener receives `AUK_BUSY` even for a read-only open.
+- `auk_db_append` borrows its batch only during the call. Writes serialize. A successful append publishes the new snapshot after the final file flush. A brief separate mutex protects publication and reference acquisition. Already pinned readers need no writer lock to run.
+- `auk_db_snapshot` pins the latest published generation. Inspect `auk_snapshot_info` for the amount type, recovery, generation, block size, rows, segment count and trailing bytes observed at load. Pass `auk_snapshot_table` to the ordinary query APIs. Release every borrowing statement before `auk_snapshot_release`. Reacquire a snapshot and prepare against it to see a later commit.
 - The database owns one snapshot reference. Readers hold independent references that survive append and database close. Finish calls taking the database handle before closing it. The returned snapshot owns its manifest, in-memory columns and index. Only pinned snapshots retain earlier in-memory generations. Arbitrary historical generation selection is unsupported.
-- `teal_db_compact` serializes with the writer under the file lock. It rewrites the current snapshot into a new file, using the same block size and the creation protocol. The original stays intact. Switch consumers to the validated destination explicitly.
+- `auk_db_compact` serializes with the writer under the file lock. It rewrites the current snapshot into a new file, using the same block size and the creation protocol. The original stays intact. Switch consumers to the validated destination explicitly.
 
-The original `teal_db_open` API materializes the complete snapshot and checks every live segment. An append shares complete, immutable logical blocks through reference counts. If the final block grows, the writer copies that tail into a new block before adding rows. Each generation owns its block directory, index and manifest. On disk an append writes only new segments, the complete manifest and one root slot. Allow memory for the table, the input batch, new blocks, metadata, pinned tails and query allocations. The 64 MiB CLI operator budget excludes storage and import memory.
+The original `auk_db_open` API materializes the complete snapshot and checks every live segment. An append shares complete, immutable logical blocks through reference counts. If the final block grows, the writer copies that tail into a new block before adding rows. Each generation owns its block directory, index and manifest. On disk an append writes only new segments, the complete manifest and one root slot. Allow memory for the table, the input batch, new blocks, metadata, pinned tails and query allocations. The 64 MiB CLI operator budget excludes storage and import memory.
 
 ## Commit and recovery
 
@@ -72,13 +72,13 @@ The original `teal_db_open` API materializes the complete snapshot and checks ev
 
 The implementation requests `fsync` and, on macOS, `F_FULLFSYNC` for file flushes. Directory synchronization is separate. See the [Apple flush documentation](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html) and [Linux fsync manual](https://man7.org/linux/man-pages/man2/fsync.2.html). Use local filesystems with reliable positioned writes, independent root regions, advisory locks, atomic hard-link creation and durable flushes. All participants must respect the lock and leave a live file and its path alone. No network-filesystem guarantees are made. The tests exercise process death and simulated I/O errors. They cannot establish physical power-loss behavior on devices that lose flushed writes or damage unrelated regions.
 
-Open checks both root headers and validates the highest generation first. Root and manifest checksums, versions, descriptor ordering, byte bounds, row totals, segment checksums, NULL representation and key statistics are checked before rows are exposed. A damaged candidate allows fallback to the other complete root. If both manifests validate, their generations must be consecutive, their block sizes and schemas equal and the older descriptor list an exact prefix of the newer one. Added segments must follow the prior manifest. A conflict returns `TEAL_CORRUPT` and leaves the file untouched. Damage confined to an inactive manifest sets the recovery warning on the complete newer generation. If neither works, opening fails with `TEAL_CORRUPT`. An incompatible version or schema, allocation failure or physical read error stops recovery. There is no search through arbitrary file bytes for an alternate manifest.
+Open checks both root headers and validates the highest generation first. Root and manifest checksums, versions, descriptor ordering, byte bounds, row totals, segment checksums, NULL representation and key statistics are checked before rows are exposed. A damaged candidate allows fallback to the other complete root. If both manifests validate, their generations must be consecutive, their block sizes and schemas equal and the older descriptor list an exact prefix of the newer one. Added segments must follow the prior manifest. A conflict returns `AUK_CORRUPT` and leaves the file untouched. Damage confined to an inactive manifest sets the recovery warning on the complete newer generation. If neither works, opening fails with `AUK_CORRUPT`. An incompatible version or schema, allocation failure or physical read error stops recovery. There is no search through arbitrary file bytes for an alternate manifest.
 
-Before an append, Teal refuses to extend a changed active root, a changed manifest or a file truncated below the committed end. These checks do not revalidate old payloads during every append. External mutation while the database is open remains unsupported.
+Before an append, Auk refuses to extend a changed active root, a changed manifest or a file truncated below the committed end. These checks do not revalidate old payloads during every append. External mutation while the database is open remains unsupported.
 
 A recovered snapshot sets `recovered=1`. The CLI warns on stderr. `tail_bytes` counts bytes after the selected manifest at open, including incomplete appends. A valid tail-free database reports zero. A writable reopen can append after ignored bytes, leaving them unreachable. Preserve a copy before further writes when diagnosing damage. Compaction is the way to reclaim unreferenced bytes.
 
-An error before root I/O leaves the preceding generation authoritative. A failure during root publication, the final flush or directory synchronization can produce `TEAL_COMMIT_UNKNOWN`. The handle then refuses further writes. Close and reopen, inspect the generation and verify the intended rows before deciding whether to retry. Blind retries can duplicate a batch.
+An error before root I/O leaves the preceding generation authoritative. A failure during root publication, the final flush or directory synchronization can produce `AUK_COMMIT_UNKNOWN`. The handle then refuses further writes. Close and reopen, inspect the generation and verify the intended rows before deciding whether to retry. Blind retries can duplicate a batch.
 
 ## Binary layout
 
@@ -86,8 +86,8 @@ All multibyte fields use little-endian order. Signed integers use two's-compleme
 
 | Region | Location | Fields at byte offsets |
 | --- | --- | --- |
-| Root | 4,096 bytes each at 0 and 4,096 | 0 magic `TEALROOT`, 8 format u32, 12 schema u32, 16 generation u64, 24 manifest offset u64, 32 manifest length u64, 40 manifest CRC u32, 44–4091 zero, 4092 CRC of the first 4092 bytes |
-| Manifest | Variable, starts at or after 8,192 | 0 magic `TEALMAN1`, 8 format u32, 12 schema u32, 16 generation u64, 24 rows u64, 32 block rows u64, 40 segment count u64, 48 first descriptor |
+| Root | 4,096 bytes each at 0 and 4,096 | 0 magic `AUK_ROOT`, 8 format u32, 12 schema u32, 16 generation u64, 24 manifest offset u64, 32 manifest length u64, 40 manifest CRC u32, 44–4091 zero, 4092 CRC of the first 4092 bytes |
+| Manifest | Variable, starts at or after 8,192 | 0 magic `AUK_MAN1`, 8 format u32, 12 schema u32, 16 generation u64, 24 rows u64, 32 block rows u64, 40 segment count u64, 48 first descriptor |
 | Descriptor | 40 bytes per live segment | 0 payload offset u64, 8 rows u32, 12 text bytes u32, 16 minimum key i64, 24 maximum key i64, 32 has-key u32, 36 payload CRC u32 |
 | Payload | Before its manifest | For each column in schema order, a validity bitmap of ceil(rows / 8) bytes followed by one 64-bit slot per row. TEXT adds a final byte area. Bit 0 marks the first row of each byte. One means valid. NULL slots and unused bits are zero. |
 
@@ -114,11 +114,11 @@ Limits are 16,777,216 total rows, 1,048,576 live segments, 1 to 131,072 rows per
 
 ## Multi-table catalogs
 
-The optional C adapter and [language packages](COMPATIBILITY.md#choosing-a-client) support a versioned `.tdb` directory. The `.teal` and `.tpack` formats above are unchanged. Use `duckdb_open("records.tdb", &db)` or the corresponding language connection. A fresh catalog requires a nonexistent directory and an existing parent. The directory must stay dedicated to Teal. The reader verifies file headers, lengths, table and revision identities, column types, field values and checksums before accepting a snapshot.
+The optional C adapter and [language packages](COMPATIBILITY.md#choosing-a-client) support a versioned `.aukdb` directory. The `.auk` and `.aukpack` formats above are unchanged. Use `duckdb_open("records.aukdb", &db)` or the corresponding language connection. A fresh catalog requires a nonexistent directory and an existing parent. The directory must stay dedicated to Auk. The reader verifies file headers, lengths, table and revision identities, column types, field values and checksums before accepting a snapshot.
 
 ### Layout and publication
 
-[The storage implementation](../compat/duckdb/tables/durable.c) uses little-endian integers and length-prefixed frames of up to 65,536 payload bytes with CRC-32 checksums. A `TDB1DATA` segment contains one immutable table revision, a typed schema, row count and values. NULL markers precede values. Counted strings may include zero bytes. A `TDB1ROOT` manifest records the generation, revision counter, complete list of segment IDs and scalar macros. File registrations, handles, indexes, prepared statements and settings are transient.
+[The storage implementation](../compat/duckdb/tables/durable.c) uses little-endian integers and length-prefixed frames of up to 65,536 payload bytes with CRC-32 checksums. A `AUKDATA1` segment contains one immutable table revision, a typed schema, row count and values. NULL markers precede values. Counted strings may include zero bytes. A `AUKROOT1` manifest records the generation, revision counter, complete list of segment IDs and scalar macros. File registrations, handles, indexes, prepared statements and settings are transient.
 
 1. Acquire an advisory lock on the directory for the database lifetime. A writer takes an exclusive lock. Read-only opens take shared locks. Within a database, a transaction retains its snapshot and privately stages changes to table versions.
 2. Under the catalog write lock, validate the whole write set against the current table revisions. Assemble a candidate catalog without changing live pointers. Serialize each changed table to a temporary file, sync its contents and rename it to its segment name. Sync the directory before publishing a manifest.
@@ -129,6 +129,6 @@ The optional C adapter and [language packages](COMPATIBILITY.md#choosing-a-clien
 
 A crash before the manifest switch leaves the old generation. After the switch and before directory sync, the outcome of a commit without an acknowledgment is uncertain. Reopen before retrying. A failed publication sync disables further writes on that handle. Once the commit returns success the required syncs have completed. These guarantees assume a local filesystem and storage stack that honor the locks, rename and sync operations. Fault injection and SIGKILL exercise process failures. No physical power-loss tests were run.
 
-On writable reopen Teal verifies the manifest history, restores complete tables and collects abandoned temporary files and unreferenced segments. Writable open rejects inconsistent roots and damaged active segments. A read-only open can fall back to an older valid generation. This can lose recent changes after media corruption. Preserve the originals and compare with a backup. Damage shared by both generations may prevent any recovery. A fresh directory interrupted before the first valid manifest can be unusable.
+On writable reopen Auk verifies the manifest history, restores complete tables and collects abandoned temporary files and unreferenced segments. Writable open rejects inconsistent roots and damaged active segments. A read-only open can fall back to an older valid generation. This can lose recent changes after media corruption. Preserve the originals and compare with a backup. Damage shared by both generations may prevent any recovery. A fresh directory interrupted before the first valid manifest can be unusable.
 
 The format is experimental. The implementation rewrites each modified table on commit. Plan for the extra disk space and for memory to hold tables alongside private versions. Use explicit transactions to batch many writes. Avoid backing up a live directory file by file. The [recovery tests](../tests/transactions/durability.py) check the failure boundaries.

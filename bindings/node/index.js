@@ -1,13 +1,13 @@
 'use strict';
 const {AsyncLocalStorage} = require('node:async_hooks');
 const {setImmediate: yieldTurn} = require('node:timers/promises');
-const native = require('./teal.node');
+const native = require('./auk.node');
 const context = new AsyncLocalStorage();
 
-class TealError extends Error {
+class AukError extends Error {
   constructor(message, code) {
     super(message);
-    this.name = 'TealError';
+    this.name = 'AukError';
     this.code = code;
   }
 }
@@ -16,7 +16,7 @@ async function call(op, handle, text = '', parameters = []) {
   try {
     return await native.request(op, handle, text, parameters);
   } catch (error) {
-    if (typeof error.code === 'number') throw new TealError(error.message, error.code);
+    if (typeof error.code === 'number') throw new AukError(error.message, error.code);
     throw error;
   }
 }
@@ -47,7 +47,7 @@ function encode(value) {
         throw new RangeError('use bigint for integers outside the safe range');
       return [Number.isInteger(value) ? 'i' : 'f', String(value)];
     case 'string': return ['s', value];
-    default: throw new TypeError('unsupported Teal parameter');
+    default: throw new TypeError('unsupported Auk parameter');
   }
 }
 function bind(values = []) {
@@ -68,7 +68,7 @@ class Result {
   columnNames() { return this.names.slice(); }
   columnTypes() { return this.types.slice(); }
   #read(start, count) {
-    if (!this.#handle) throw new TealError('result closed', 21);
+    if (!this.#handle) throw new AukError('result closed', 21);
     return native.read(this.#handle, start, count);
   }
   getRows() {
@@ -106,7 +106,7 @@ class PreparedStatement {
   async execute(values) {
     const args = bind(values);
     return this.#invoke(async () => {
-      if (!this.#handle) throw new TealError('statement closed', 21);
+      if (!this.#handle) throw new AukError('statement closed', 21);
       return new Result(await call('execute', this.#handle, '', args));
     });
   }
@@ -126,9 +126,9 @@ class Connection {
   #invoke(work, allowClosed = false) {
     const scope = context.getStore();
     const local = scope?.connection === this;
-    if (local && !scope.active) return Promise.reject(new TealError('transaction scope ended', 10));
+    if (local && !scope.active) return Promise.reject(new AukError('transaction scope ended', 10));
     return enqueue(local ? scope : this.#queue, () => {
-      if (!this.#handle && !allowClosed) throw new TealError('connection closed', 21);
+      if (!this.#handle && !allowClosed) throw new AukError('connection closed', 21);
       return work();
     });
   }
@@ -149,7 +149,7 @@ class Connection {
   commit() { return this.#invoke(() => this.#control('COMMIT')); }
   rollback() { return this.#invoke(() => this.#control('ROLLBACK')); }
   async transaction(fn) {
-    if (context.getStore()?.connection === this) throw new TealError('nested transaction', 10);
+    if (context.getStore()?.connection === this) throw new AukError('nested transaction', 10);
     return this.#invoke(async () => {
       await this.#control('BEGIN');
       const scope = {connection:this, tail:Promise.resolve(), active:true};
@@ -168,7 +168,7 @@ class Connection {
     });
   }
   async close() {
-    if (context.getStore()?.connection === this) throw new TealError('close after transaction', 10);
+    if (context.getStore()?.connection === this) throw new AukError('close after transaction', 10);
     return this.#invoke(async () => {
       const handle = this.#handle;
       this.#handle = null;
@@ -187,7 +187,7 @@ class Database {
   }
   connect() {
     return enqueue(this.#queue, async () => {
-      if (!this.#handle) throw new TealError('database closed', 21);
+      if (!this.#handle) throw new AukError('database closed', 21);
       return new Connection(await call('connect', this.#handle));
     });
   }
@@ -203,5 +203,5 @@ async function connect(path, config) {
   const db = await Database.create(path, config);
   try { return await db.connect(); } finally { await db.close(); }
 }
-module.exports = {Database, Connection, Result, PreparedStatement, TealError, connect,
+module.exports = {Database, Connection, Result, PreparedStatement, AukError, connect,
   decimal, date, timestamp, timestampTZ};

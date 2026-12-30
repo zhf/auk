@@ -2,57 +2,57 @@
 #include "bridge.h"
 #include "integer.h"
 
-void tb_clear(tb_request *r) {
+void auk_bridge_clear(auk_bridge_request *r) {
     free(r->op);
     free(r->text);
-    for (size_t i = 0; i < TB_MAX_ARGS; ++i) {
+    for (size_t i = 0; i < AUK_BRIDGE_MAX_ARGS; ++i) {
         free(r->args[i].name);
         free(r->args[i].value);
     }
 }
 
-void tb_close(tb_handle *h) {
+void auk_bridge_close(auk_bridge_handle *h) {
     if (!h) return;
     switch (h->kind) {
-    case TB_DATABASE: duckdb_close(&h->as.db); break;
-    case TB_CONNECTION: duckdb_disconnect(&h->as.conn); break;
-    case TB_STATEMENT: duckdb_destroy_prepare(&h->as.stmt); break;
-    case TB_RESULT: duckdb_destroy_result(&h->as.result); break;
-    case TB_CLOSED: break;
+    case AUK_BRIDGE_DATABASE: duckdb_close(&h->as.db); break;
+    case AUK_BRIDGE_CONNECTION: duckdb_disconnect(&h->as.conn); break;
+    case AUK_BRIDGE_STATEMENT: duckdb_destroy_prepare(&h->as.stmt); break;
+    case AUK_BRIDGE_RESULT: duckdb_destroy_result(&h->as.result); break;
+    case AUK_BRIDGE_CLOSED: break;
     }
-    h->kind = TB_CLOSED;
+    h->kind = AUK_BRIDGE_CLOSED;
 }
-void tb_free(tb_handle *h) {
-    tb_close(h);
+void auk_bridge_free(auk_bridge_handle *h) {
+    auk_bridge_close(h);
     free(h);
 }
 
-static void error(tb_request *r, int code, const char *message) {
+static void error(auk_bridge_request *r, int code, const char *message) {
     r->error = code ? code : DUCKDB_ERROR_INVALID_INPUT;
-    snprintf(r->message, sizeof(r->message), "%s", message ? message : "Teal operation failed");
+    snprintf(r->message, sizeof(r->message), "%s", message ? message : "Auk operation failed");
 }
 
-static void open_db(tb_request *r, tb_handle *out) {
+static void open_db(auk_bridge_request *r, auk_bridge_handle *out) {
     duckdb_config cfg = NULL;
     if (duckdb_create_config(&cfg)) {
         error(r, DUCKDB_ERROR_OUT_OF_MEMORY, "cannot allocate config");
         return;
     }
-    duckdb_set_config(cfg, "teal_wide_decimals", "true");
+    duckdb_set_config(cfg, "auk_wide_decimals", "true");
     for (size_t i = 0; i < r->count; ++i) {
         if (duckdb_set_config(cfg, r->args[i].name, r->args[i].value)) {
             error(r, DUCKDB_ERROR_SETTINGS, "unknown configuration key or invalid value");
             break;
         }
     }
-    out->kind = TB_DATABASE;
+    out->kind = AUK_BRIDGE_DATABASE;
     char *message = NULL;
     if (!r->error && duckdb_open_ext(r->text, &out->as.db, cfg, &message)) error(r, DUCKDB_ERROR_IO, message);
     duckdb_free(message);
     duckdb_destroy_config(&cfg);
 }
 
-static duckdb_state bind(duckdb_prepared_statement s, idx_t i, const tb_argument *a) {
+static duckdb_state bind(duckdb_prepared_statement s, idx_t i, const auk_bridge_argument *a) {
     const char *p = a->value;
     size_t n = strlen(p);
     switch (a->tag) {
@@ -79,10 +79,10 @@ static duckdb_state bind(duckdb_prepared_statement s, idx_t i, const tb_argument
         integer -= integer && *p == '-';
         if (integer == 1 && p[*p == '-'] == '0' && scale) integer = 0;
         if (n >= R_SCRATCH || (!integer && !scale) || integer + scale > 38) return DuckDBError;
-        dtype t = {TEAL_DECIMAL, (uint8_t)(integer + scale), (uint8_t)scale};
+        dtype t = {AUK_DECIMAL, (uint8_t)(integer + scale), (uint8_t)scale};
         char buf[R_SCRATCH];
         cell v, text = {.as.text = p, .length = (uint32_t)n};
-        if (r_cast(text, KIND(TEAL_TEXT), t, &v, buf, true)) return DuckDBError;
+        if (r_cast(text, KIND(AUK_TEXT), t, &v, buf, true)) return DuckDBError;
         return duckdb_bind_decimal(s, i, (duckdb_decimal){t.precision, t.scale, dc_pack(r_wide(v, t))});
     }
     case 'D':
@@ -90,8 +90,8 @@ static duckdb_state bind(duckdb_prepared_statement s, idx_t i, const tb_argument
     case 'z': {
         cell text = {.as.text = p, .length = (uint32_t)n}, v;
         char buf[R_SCRATCH];
-        dtype t = KIND(a->tag == 'D' ? TEAL_DATE : a->tag == 't' ? TEAL_TIMESTAMP : TEAL_TIMESTAMP_TZ);
-        if (r_cast(text, KIND(TEAL_TEXT), t, &v, buf, true)) return DuckDBError;
+        dtype t = KIND(a->tag == 'D' ? AUK_DATE : a->tag == 't' ? AUK_TIMESTAMP : AUK_TIMESTAMP_TZ);
+        if (r_cast(text, KIND(AUK_TEXT), t, &v, buf, true)) return DuckDBError;
         if (a->tag == 'D') return duckdb_bind_date(s, i, (duckdb_date){(int32_t)v.as.i});
         duckdb_timestamp stamp = {v.as.i};
         return a->tag == 'z' ? duckdb_bind_timestamp_tz(s, i, stamp) : duckdb_bind_timestamp(s, i, stamp);
@@ -100,8 +100,8 @@ static duckdb_state bind(duckdb_prepared_statement s, idx_t i, const tb_argument
     }
 }
 
-static void execute(tb_request *r, duckdb_prepared_statement s, tb_handle *out) {
-    out->kind = TB_RESULT;
+static void execute(auk_bridge_request *r, duckdb_prepared_statement s, auk_bridge_handle *out) {
+    out->kind = AUK_BRIDGE_RESULT;
     if (r->count != duckdb_nparams(s)) {
         error(r, DUCKDB_ERROR_INVALID_INPUT, "parameter count mismatch");
         return;
@@ -109,9 +109,9 @@ static void execute(tb_request *r, duckdb_prepared_statement s, tb_handle *out) 
     duckdb_clear_bindings(s);
     uint32_t seen = 0;
     for (size_t j = 0; j < r->count; ++j) {
-        const tb_argument *a = r->args + j;
+        const auk_bridge_argument *a = r->args + j;
         idx_t index = j + 1;
-        if ((*a->name && duckdb_bind_parameter_index(s, &index, a->name)) || index < 1 || index > TB_MAX_ARGS ||
+        if ((*a->name && duckdb_bind_parameter_index(s, &index, a->name)) || index < 1 || index > AUK_BRIDGE_MAX_ARGS ||
             (seen & (UINT32_C(1) << (index - 1)))) {
             error(r, DUCKDB_ERROR_INVALID_INPUT, "unknown or repeated parameter name");
             break;
@@ -128,39 +128,39 @@ static void execute(tb_request *r, duckdb_prepared_statement s, tb_handle *out) 
     duckdb_clear_bindings(s);
 }
 
-tb_handle *tb_run(tb_request *r) {
-    tb_handle *parent = r->parent;
-    tb_kind kind = parent ? parent->kind : TB_CLOSED;
+auk_bridge_handle *auk_bridge_run(auk_bridge_request *r) {
+    auk_bridge_handle *parent = r->parent;
+    auk_bridge_kind kind = parent ? parent->kind : AUK_BRIDGE_CLOSED;
     if (!strcmp(r->op, "close")) {
-        tb_close(parent);
+        auk_bridge_close(parent);
         return NULL;
     }
-    tb_handle *out = calloc(1, sizeof(*out));
+    auk_bridge_handle *out = calloc(1, sizeof(*out));
     if (!out) {
         error(r, DUCKDB_ERROR_OUT_OF_MEMORY, "unable to allocate handle");
         return NULL;
     }
     if (!strcmp(r->op, "open") && !parent) open_db(r, out);
-    else if (!strcmp(r->op, "connect") && kind == TB_DATABASE) {
-        out->kind = TB_CONNECTION;
+    else if (!strcmp(r->op, "connect") && kind == AUK_BRIDGE_DATABASE) {
+        out->kind = AUK_BRIDGE_CONNECTION;
         if (duckdb_connect(parent->as.db, &out->as.conn)) error(r, DUCKDB_ERROR_CONNECTION, "connect failed");
-    } else if (!strcmp(r->op, "execute") && kind == TB_STATEMENT) execute(r, parent->as.stmt, out);
-    else if ((!strcmp(r->op, "prepare") || !strcmp(r->op, "query")) && kind == TB_CONNECTION) {
+    } else if (!strcmp(r->op, "execute") && kind == AUK_BRIDGE_STATEMENT) execute(r, parent->as.stmt, out);
+    else if ((!strcmp(r->op, "prepare") || !strcmp(r->op, "query")) && kind == AUK_BRIDGE_CONNECTION) {
         duckdb_prepared_statement s = NULL;
         if (duckdb_prepare(parent->as.conn, r->text, &s)) {
             error(r, s ? dc_stmt(s)->error : DUCKDB_ERROR_OUT_OF_MEMORY, duckdb_prepare_error(s));
         } else if (!strcmp(r->op, "prepare")) {
-            out->kind = TB_STATEMENT;
+            out->kind = AUK_BRIDGE_STATEMENT;
             out->as.stmt = s;
             s = NULL;
         } else execute(r, s, out);
         duckdb_destroy_prepare(&s);
     } else error(r, DUCKDB_ERROR_CONNECTION, "closed or invalid handle");
     if (r->error) {
-        tb_free(out);
+        auk_bridge_free(out);
         return NULL;
     }
     return out;
 }
 
-const char *tb_type(duckdb_result *r, idx_t col, char *buf) { return dc_column_label(r, col, buf); }
+const char *auk_bridge_type(duckdb_result *r, idx_t col, char *buf) { return dc_column_label(r, col, buf); }

@@ -44,7 +44,7 @@ def main():
         scratch.mkdir()
         source = folder / "amounts.csv"
         lookup = folder / "lookup.csv"
-        db = folder / "native.teal"
+        db = folder / "native.auk"
 
         def check(sql, expected=None, *, data=source, kind=None, params=(), right=None,
                   profile=None, spill=0, fail=None, no_spill=False, **kwargs):

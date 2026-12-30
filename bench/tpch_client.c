@@ -127,13 +127,13 @@ static duckdb_state execute(duckdb_prepared_statement p, duckdb_result *r) {
 #ifndef SHARED_CLIENT
     if (no_prune) {
         dc_statement *s = dc_stmt(p);
-        teal_run_options options = {.no_prune = true, .max_bytes = s->db->options.max_bytes};
-        teal_output *rows = NULL;
-        teal_error error = {0};
-        teal_status rc = teal_run(s->db->catalog, s->program, NULL, 0, &options, &rows, &error);
+        auk_run_options options = {.no_prune = true, .max_bytes = s->db->options.max_bytes};
+        auk_output *rows = NULL;
+        auk_error error = {0};
+        auk_status rc = auk_run(s->db->catalog, s->program, NULL, 0, &options, &rows, &error);
         if (!rc)
             rc = dc_result(r, s, rows, 0);
-        teal_output_destroy(rows);
+        auk_output_destroy(rows);
         return rc ? dc_status(r, rc, &error) : DuckDBSuccess;
     }
 #endif
@@ -188,13 +188,13 @@ int run_tpch(register_file reg, int samples, int first, int last, const char *me
     uint64_t begin = now();
     check(!duckdb_create_config(&config), "config");
     if (workers && strcmp(workers, "1"))
-        check(!duckdb_set_config(config, reg ? "teal_workers" : "threads", workers), "workers");
+        check(!duckdb_set_config(config, reg ? "auk_workers" : "threads", workers), "workers");
     else if (!defaults)
         check(!duckdb_set_config(config, "threads", "1"), "threads");
     check(!duckdb_set_config(config, "memory_limit", memory), "memory_limit");
-    const char *wide = getenv("TEAL_WIDE_DECIMALS");
+    const char *wide = getenv("AUK_WIDE_DECIMALS");
     if (reg && wide && !strcmp(wide, "1"))
-        check(!duckdb_set_config(config, "teal_wide_decimals", "true"), "wide decimals");
+        check(!duckdb_set_config(config, "auk_wide_decimals", "true"), "wide decimals");
     check(!duckdb_open_ext(NULL, &db, config, NULL) && !duckdb_connect(db, &c), "open");
     duckdb_destroy_config(&config);
     printf("open_ns\t%" PRIu64 "\n", now() - begin);
@@ -214,7 +214,7 @@ int run_tpch(register_file reg, int samples, int first, int last, const char *me
 #ifndef SHARED_CLIENT
 int main(int argc, char **argv) {
     no_prune = argc > 5 && atoi(argv[5]);
-    return run_tpch(teal_duckdb_register_file, argc > 1 ? atoi(argv[1]) : 0,
+    return run_tpch(auk_duckdb_register_file, argc > 1 ? atoi(argv[1]) : 0,
                     argc > 2 ? atoi(argv[2]) : 1, argc > 3 ? atoi(argv[3]) : 22,
                     argc > 4 ? argv[4] : "512MiB", 0, argc > 6 ? argv[6] : NULL);
 }

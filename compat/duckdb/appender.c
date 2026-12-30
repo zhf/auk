@@ -11,9 +11,9 @@ typedef struct {
     uint64_t identity;
     workspace memory;
     column_store pending;
-    cell row[TEAL_FIELDS];
-    char small[TEAL_FIELDS][48];
-    uint8_t columns[TEAL_FIELDS];
+    cell row[AUK_FIELDS];
+    char small[AUK_FIELDS][48];
+    uint8_t columns[AUK_FIELDS];
     unsigned active, filled;
     duckdb_error_type error;
     const char *message;
@@ -101,9 +101,9 @@ duckdb_logical_type duckdb_appender_column_type(duckdb_appender h, idx_t col) {
     return a && col < width(a) ? dc_logical(a->pending.types[target(a, (unsigned)col)]) : NULL;
 }
 
-static teal_status publish(appender *a) {
+static auk_status publish(appender *a) {
     source *src = r_find(dc_view(a->session), a->target.name);
-    if (!src || src->kind != R_STORED || src->store->identity != a->identity) return TEAL_CATALOG_ERROR;
+    if (!src || src->kind != R_STORED || src->store->identity != a->identity) return AUK_CATALOG_ERROR;
     TRY(dc_writable(src));
     column_store *table = src->store;
     size_t first = table->n;
@@ -118,13 +118,13 @@ static teal_status publish(appender *a) {
         r_charge(table->work, a->memory.used);
         a->memory.used = 0;
         a->pending.dict = (dc_dictionary){0};
-        return TEAL_OK;
+        return AUK_OK;
     }
     if (a->fixed && dc_link_staged(table, &a->pending)) {
         src->rows = table->n;
-        return TEAL_OK;
+        return AUK_OK;
     }
-    teal_status rc = dc_copy_rows(table, &a->pending);
+    auk_status rc = dc_copy_rows(table, &a->pending);
     src->rows = table->n;
     return rc;
 }
@@ -138,17 +138,17 @@ duckdb_state duckdb_appender_flush(duckdb_appender h) {
     dc_connection *c = a->session;
     bool conflict = a->epoch != c->epoch || c->state == DC_ABORTED || dc_conflict(c, a->target.name, false);
     bool automatic = false;
-    teal_status rc = conflict ? TEAL_INVALID : dc_auto_begin(c, &automatic);
+    auk_status rc = conflict ? AUK_INVALID : dc_auto_begin(c, &automatic);
     if (!rc) rc = publish(a);
     if (!rc) r_find(dc_view(c), a->target.name)->store->revision = ++a->db->revision;
     else if (c->state == DC_ACTIVE && c->epoch == a->epoch) c->state = DC_ABORTED;
-    if (dc_auto_end(c, automatic, rc != TEAL_OK)) rc = TEAL_IO;
+    if (dc_auto_end(c, automatic, rc != AUK_OK)) rc = AUK_IO;
     pthread_rwlock_unlock(&a->db->lock);
     dc_discard_rows(&a->pending);
     if (!rc) return DuckDBSuccess;
     a->invalid = true;
     if (conflict) return fail(a, DUCKDB_ERROR_TRANSACTION, "Appender transaction ended or conflicted");
-    return fail(a, dc_error_type(rc), teal_status_string(rc));
+    return fail(a, dc_error_type(rc), auk_status_string(rc));
 }
 duckdb_state duckdb_appender_clear(duckdb_appender h) {
     appender *a = get(h);
@@ -203,10 +203,10 @@ duckdb_state duckdb_appender_end_row(duckdb_appender h) {
     if (a->filled != width(a)) return fail(a, DUCKDB_ERROR_INVALID_INPUT, "Incomplete row");
     dc_dictionary saved = a->pending.dict;
     size_t before = a->pending.n;
-    teal_status rc = a->fixed ? dc_bulk_row(&a->pending, a->row, &saved) : dc_append(&a->pending, &saved, a->row);
+    auk_status rc = a->fixed ? dc_bulk_row(&a->pending, a->row, &saved) : dc_append(&a->pending, &saved, a->row);
     if (rc) dc_truncate(&a->pending, before);
     if (rc || a->pending.dict.count != saved.count) dc_end_words(&a->pending.dict, &saved, &a->memory, !rc);
-    if (rc) return fail(a, dc_error_type(rc), teal_status_string(rc));
+    if (rc) return fail(a, dc_error_type(rc), auk_status_string(rc));
     /* Full rows overwrite every field before the next commit. */
     if (a->active || a->allocated) clear_row(a);
     else a->filled = 0;
@@ -221,7 +221,7 @@ static duckdb_state put(duckdb_appender h, dtype from, cell v) {
     dtype type = a->pending.types[col];
     /* Integer and Boolean append calls already supply a value of
      * the declared width. Narrowing still uses the checked conversion below. */
-    if (v.is_null || (type.id == from.id && (integral(from) || from.id == TEAL_BOOLEAN))) {
+    if (v.is_null || (type.id == from.id && (integral(from) || from.id == AUK_BOOLEAN))) {
         a->row[col] = v;
         ++a->filled;
         return DuckDBSuccess;
@@ -248,41 +248,41 @@ static duckdb_state put(duckdb_appender h, dtype from, cell v) {
 }
 #define APPEND_INT(name, type, kind) \
     duckdb_state duckdb_append_##name(duckdb_appender h, type v) { return put(h, KIND(kind), (cell){.as.i = v}); }
-APPEND_INT(bool, bool, TEAL_BOOLEAN)
-APPEND_INT(int8, int8_t, TEAL_INTEGER)
-APPEND_INT(int16, int16_t, TEAL_INTEGER)
-APPEND_INT(int32, int32_t, TEAL_INTEGER)
-APPEND_INT(int64, int64_t, TEAL_BIGINT)
-APPEND_INT(uint8, uint8_t, TEAL_INTEGER)
-APPEND_INT(uint16, uint16_t, TEAL_INTEGER)
-APPEND_INT(uint32, uint32_t, TEAL_BIGINT)
+APPEND_INT(bool, bool, AUK_BOOLEAN)
+APPEND_INT(int8, int8_t, AUK_INTEGER)
+APPEND_INT(int16, int16_t, AUK_INTEGER)
+APPEND_INT(int32, int32_t, AUK_INTEGER)
+APPEND_INT(int64, int64_t, AUK_BIGINT)
+APPEND_INT(uint8, uint8_t, AUK_INTEGER)
+APPEND_INT(uint16, uint16_t, AUK_INTEGER)
+APPEND_INT(uint32, uint32_t, AUK_BIGINT)
 #undef APPEND_INT
 duckdb_state duckdb_append_hugeint(duckdb_appender h, duckdb_hugeint v) {
     char buf[R_SCRATCH];
     cell x;
     r_wide_cell(dc_unpack(v), &x, buf);
-    return put(h, KIND(TEAL_HUGEINT), x);
+    return put(h, KIND(AUK_HUGEINT), x);
 }
 duckdb_state duckdb_append_uint64(duckdb_appender h, uint64_t v) {
     return duckdb_append_hugeint(h, (duckdb_hugeint){.lower = v});
 }
 duckdb_state duckdb_append_double(duckdb_appender h, double v) {
-    return put(h, KIND(TEAL_DOUBLE), (cell){.as.real = v});
+    return put(h, KIND(AUK_DOUBLE), (cell){.as.real = v});
 }
 duckdb_state duckdb_append_float(duckdb_appender h, float v) {
-    return put(h, KIND(TEAL_FLOAT), (cell){.as.real = v});
+    return put(h, KIND(AUK_FLOAT), (cell){.as.real = v});
 }
 duckdb_state duckdb_append_date(duckdb_appender h, duckdb_date v) {
-    return put(h, KIND(TEAL_DATE), (cell){.as.i = v.days});
+    return put(h, KIND(AUK_DATE), (cell){.as.i = v.days});
 }
 duckdb_state duckdb_append_timestamp(duckdb_appender h, duckdb_timestamp v) {
-    return put(h, KIND(TEAL_TIMESTAMP), (cell){.as.i = v.micros});
+    return put(h, KIND(AUK_TIMESTAMP), (cell){.as.i = v.micros});
 }
-duckdb_state duckdb_append_null(duckdb_appender h) { return put(h, KIND(TEAL_BIGINT), (cell){.is_null = 1}); }
+duckdb_state duckdb_append_null(duckdb_appender h) { return put(h, KIND(AUK_BIGINT), (cell){.is_null = 1}); }
 duckdb_state duckdb_append_default(duckdb_appender h) { return duckdb_append_null(h); }
 duckdb_state duckdb_append_varchar_length(duckdb_appender h, const char *s, idx_t n) {
-    if (!s || n > TEAL_MAX_TEXT) return fail(get(h), DUCKDB_ERROR_INVALID_INPUT, "Invalid text");
-    return put(h, KIND(TEAL_TEXT), (cell){.as.text = s, .length = (uint32_t)n});
+    if (!s || n > AUK_MAX_TEXT) return fail(get(h), DUCKDB_ERROR_INVALID_INPUT, "Invalid text");
+    return put(h, KIND(AUK_TEXT), (cell){.as.text = s, .length = (uint32_t)n});
 }
 duckdb_state duckdb_append_varchar(duckdb_appender h, const char *s) {
     return duckdb_append_varchar_length(h, s, s ? strlen(s) : 0);
@@ -295,12 +295,12 @@ duckdb_state duckdb_append_data_chunk(duckdb_appender h, duckdb_data_chunk chunk
     size_t before = a->pending.n;
     dc_dictionary saved = a->pending.dict;
     idx_t n = duckdb_data_chunk_get_size(chunk);
-    dc_chunk_input inputs[TEAL_FIELDS];
+    dc_chunk_input inputs[AUK_FIELDS];
     bool direct = !a->active && dc_chunk_columns(chunk, &a->pending, inputs);
-    teal_status rc = direct ? dc_stage_vectors(&a->pending, &saved, inputs, n) : TEAL_OK;
+    auk_status rc = direct ? dc_stage_vectors(&a->pending, &saved, inputs, n) : AUK_OK;
     for (idx_t i = 0; !direct && !rc && i < n; i++) {
-        cell row[TEAL_FIELDS];
-        char scratch[TEAL_FIELDS][R_SCRATCH];
+        cell row[AUK_FIELDS];
+        char scratch[AUK_FIELDS][R_SCRATCH];
         for (int j = 0; j < a->pending.width; j++) row[j].is_null = 1;
         for (unsigned j = 0; j < width(a) && !rc; j++) {
             unsigned k = target(a, j);
@@ -310,6 +310,6 @@ duckdb_state duckdb_append_data_chunk(duckdb_appender h, duckdb_data_chunk chunk
     }
     if (rc) dc_truncate(&a->pending, before);
     dc_end_words(&a->pending.dict, &saved, &a->memory, !rc);
-    if (rc) return fail(a, dc_error_type(rc), teal_status_string(rc));
+    if (rc) return fail(a, dc_error_type(rc), auk_status_string(rc));
     return DuckDBSuccess;
 }

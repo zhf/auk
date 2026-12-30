@@ -1,51 +1,51 @@
 #define _POSIX_C_SOURCE 200809L
 #include "catalog/parser.h"
 
-teal_status sql_lex(parser *p) {
+auk_status sql_lex(parser *p) {
     const char *cursor = p->sql, *end = cursor + strlen(cursor);
     for (;;) {
         tok *t = p->tokens + p->n;
         cursor = sql_token(t, cursor, end, p->options.dialect, true, false);
-        if (!t->kind) return TEAL_OK;
-        if (p->n >= TOKENS - 2) return TEAL_RESOURCE_LIMIT;
+        if (!t->kind) return AUK_OK;
+        if (p->n >= TOKENS - 2) return AUK_RESOURCE_LIMIT;
         if (t->kind == '?') t->slot = p->params++;
         if (t->kind == BAD) {
             p->at = p->n;
-            return fail(p, TEAL_SYNTAX, "unterminated quoted value");
+            return fail(p, AUK_SYNTAX, "unterminated quoted value");
         }
         ++p->n;
     }
 }
 
-teal_status sql_copy_tok(tok t, char *dst, size_t cap) {
-    if (!cap) return TEAL_RESOURCE_LIMIT;
+auk_status sql_copy_tok(tok t, char *dst, size_t cap) {
+    if (!cap) return AUK_RESOURCE_LIMIT;
     size_t n = 0;
     for (size_t i = 0; i < t.n; i++) {
-        if (n + 1 >= cap) return TEAL_RESOURCE_LIMIT;
+        if (n + 1 >= cap) return AUK_RESOURCE_LIMIT;
         dst[n++] = t.p[i];
         if ((t.kind == STR && t.p[i] == '\'') || (t.kind == QID && t.p[i] == '"')) i++;
     }
     dst[n] = 0;
-    return teal_valid_text(dst, n) ? TEAL_OK : TEAL_INPUT;
+    return auk_valid_text(dst, n) ? AUK_OK : AUK_INPUT;
 }
-teal_status sql_name(parser *p, char *dst) {
+auk_status sql_name(parser *p, char *dst) {
     tok t = current(p);
     NEED(ident(t) && t.n, "expected identifier");
-    TRY(sql_copy_tok(t, dst, TEAL_NAME));
+    TRY(sql_copy_tok(t, dst, AUK_NAME));
     p->at++;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status query_block(parser *p);
-static teal_status values_query(parser *p);
+static auk_status query_block(parser *p);
+static auk_status values_query(parser *p);
 bool sql_nested_start(tok t) { return word(t, "select") || word(t, "with") || word(t, "values"); }
 
 /* Compile nested statements first so both saved plans and in-process
  * programs form a sequence of validated stages. Tokens and parameter
  * numbers are shared, but each SELECT owns its own name bindings. */
-teal_status sql_nested(parser *p, bool allow_outer, bool values, uint16_t *id) {
-    if (p->nesting >= R_STAGES - 1) return TEAL_RESOURCE_LIMIT;
+auk_status sql_nested(parser *p, bool allow_outer, bool values, uint16_t *id) {
+    if (p->nesting >= R_STAGES - 1) return AUK_RESOURCE_LIMIT;
     parser *child = malloc(sizeof(*child));
-    if (!child) return TEAL_NO_MEMORY;
+    if (!child) return AUK_NO_MEMORY;
     *child = *p;
     child->s = NULL;
     child->outer = allow_outer ? p : NULL;
@@ -53,7 +53,7 @@ teal_status sql_nested(parser *p, bool allow_outer, bool values, uint16_t *id) {
     child->aggregate_depth = 0;
     child->filtering = child->grouping = child->having = child->windowing = false;
     int start = p->plan->stages;
-    teal_status rc = values ? values_query(child) : query_block(child);
+    auk_status rc = values ? values_query(child) : query_block(child);
     if (!rc) {
         *id = (uint16_t)(R_SOURCE + p->plan->stages - 1);
         for (unsigned j = (unsigned)start; j < p->plan->stages; ++j)
@@ -61,21 +61,21 @@ teal_status sql_nested(parser *p, bool allow_outer, bool values, uint16_t *id) {
         p->at = child->at;
         for (int i = start; i < (int)p->plan->stages; i++) {
             if (p->plan->options[i].parent == UINT16_MAX && i != (int)p->plan->stages - 1)
-                rc = fail(p, TEAL_BINDING, "correlated set operations are unsupported");
+                rc = fail(p, AUK_BINDING, "correlated set operations are unsupported");
         }
     }
     free(child);
     return rc;
 }
-static teal_status column_labels(parser *p, char labels[][TEAL_NAME], unsigned count) {
+static auk_status column_labels(parser *p, char labels[][AUK_NAME], unsigned count) {
     NEED(pop(p, '('), "expected (");
     unsigned i = 0;
     do {
-        if (i == count) return fail(p, TEAL_BINDING, "too many column aliases");
+        if (i == count) return fail(p, AUK_BINDING, "too many column aliases");
         TRY(sql_name(p, labels[i++]));
     } while (pop(p, ','));
     NEED(pop(p, ')'), "expected ) after column aliases");
-    return TEAL_OK;
+    return AUK_OK;
 }
 bool sql_clause(tok t) {
     return word(t, "from") || word(t, "on") || word(t, "where") || word(t, "join") || word(t, "left") ||
@@ -83,9 +83,9 @@ bool sql_clause(tok t) {
            word(t, "union") || word(t, "order") || word(t, "limit") || word(t, "offset") || word(t, "qualify") ||
            word(t, "except") || word(t, "intersect");
 }
-static teal_status series_input(parser *, uint16_t *, bool);
-teal_status sql_relation_id(parser *p, int side, uint16_t *id) {
-    char n[TEAL_NAME] = {0};
+static auk_status series_input(parser *, uint16_t *, bool);
+auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
+    char n[AUK_NAME] = {0};
     *id = 0;
     int labels = 0;
     if ((word(current(p), "range") || word(current(p), "generate_series")) && p->tokens[p->at + 1].kind == '(') {
@@ -106,19 +106,19 @@ teal_status sql_relation_id(parser *p, int side, uint16_t *id) {
                 labels = p->cte_labels[i];
                 break;
             }
-        teal_program *a = p->plan;
+        auk_program *a = p->plan;
         if (!*id) {
             source *s = r_find(p->cat, n);
             if (!s) {
                 if (p->inside_cte && p->ctes < R_STAGES && !strcasecmp(n, p->cte[p->ctes]))
-                    return fail(p, TEAL_BINDING, "Circular reference to CTE");
-                return duck(p) ? fail(p, TEAL_CATALOG_ERROR, r_detail("Table with name %s does not exist!", n))
-                               : fail(p, TEAL_BINDING, "unknown table");
+                    return fail(p, AUK_BINDING, "Circular reference to CTE");
+                return duck(p) ? fail(p, AUK_CATALOG_ERROR, r_detail("Table with name %s does not exist!", n))
+                               : fail(p, AUK_BINDING, "unknown table");
             }
             for (unsigned i = 0; i < a->tables; i++)
                 if (!strcasecmp(n, a->refs[i].name)) *id = (uint16_t)(i + 1);
             if (!*id) {
-                if (a->tables == R_TABLES) return TEAL_RESOURCE_LIMIT;
+                if (a->tables == R_TABLES) return AUK_RESOURCE_LIMIT;
                 a->refs[a->tables++] = s->spec;
                 *id = (uint16_t)a->tables;
             }
@@ -134,8 +134,8 @@ teal_status sql_relation_id(parser *p, int side, uint16_t *id) {
     bool alias = take(p, "as") || (ident(t) && !sql_clause(t) && !modifier);
     if (alias) TRY(sql_name(p, p->alias[side]));
     if (side && *p->alias[side] && !strcasecmp(p->alias[0], p->alias[1]))
-        return fail(p, TEAL_BINDING, "duplicate table alias");
-    const teal_schema *schema = r_fields(p->plan, *id);
+        return fail(p, AUK_BINDING, "duplicate table alias");
+    const auk_schema *schema = r_fields(p->plan, *id);
     for (unsigned j = 0; j < schema->count; j++) strcpy(p->names[side][j], schema->fields[j].name);
     if (labels) {
         int after = p->at;
@@ -144,13 +144,13 @@ teal_status sql_relation_id(parser *p, int side, uint16_t *id) {
         p->at = after;
     }
     if (alias && current(p).kind == '(') TRY(column_labels(p, p->names[side], schema->count));
-    return TEAL_OK;
+    return AUK_OK;
 }
 int sql_resolve(const parser *p, const char *prefix, const char *col, dtype *type) {
     int base = 0, slot = -1;
     for (int side = 0; side < 2; side++) {
         if (side && p->s->outer >= R_SEMI && !p->binding_on) break;
-        const teal_schema *s = r_fields(p->plan, side ? p->s->right : p->s->left);
+        const auk_schema *s = r_fields(p->plan, side ? p->s->right : p->s->left);
         if (!s) break;
         for (unsigned i = 0; i < s->count; i++) {
             const char *alias = !side && *p->origin[i] ? p->origin[i] : p->alias[side];
@@ -164,61 +164,61 @@ int sql_resolve(const parser *p, const char *prefix, const char *col, dtype *typ
     }
     return slot;
 }
-teal_status sql_field_name(parser *p, char *prefix, char *col) {
+auk_status sql_field_name(parser *p, char *prefix, char *col) {
     TRY(sql_name(p, col));
-    if (duck(p) && p->at + 2 < p->n && current(p).kind == '.' && p->tokens[p->at + 2].kind == '(') return TEAL_OK;
+    if (duck(p) && p->at + 2 < p->n && current(p).kind == '.' && p->tokens[p->at + 2].kind == '(') return AUK_OK;
     if (pop(p, '.')) {
         strcpy(prefix, col);
         TRY(sql_name(p, col));
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status sql_field(parser *p, int *slot) {
-    char col[TEAL_NAME], prefix[TEAL_NAME] = {0};
+auk_status sql_field(parser *p, int *slot) {
+    char col[AUK_NAME], prefix[AUK_NAME] = {0};
     dtype type;
     TRY(sql_field_name(p, prefix, col));
     *slot = sql_resolve(p, prefix, col, &type);
-    return *slot >= 0 ? TEAL_OK : fail(p, TEAL_BINDING, *slot == -2 ? "ambiguous column" : "unknown column");
+    return *slot >= 0 ? AUK_OK : fail(p, AUK_BINDING, *slot == -2 ? "ambiguous column" : "unknown column");
 }
-teal_status sql_node(parser *p, ins n, uint16_t *out) {
-    teal_program *a = p->plan;
-    if (a->nodes >= R_NODES) return TEAL_RESOURCE_LIMIT;
-    teal_status rc = r_infer(a, p->s, &n);
+auk_status sql_node(parser *p, ins n, uint16_t *out) {
+    auk_program *a = p->plan;
+    if (a->nodes >= R_NODES) return AUK_RESOURCE_LIMIT;
+    auk_status rc = r_infer(a, p->s, &n);
     if (rc) return fail(p, rc, "invalid operand or parameter type");
     *out = (uint16_t)++a->nodes;
     a->code[*out] = n;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status sql_project(parser *p, uint16_t id, bool alias) {
+auk_status sql_project(parser *p, uint16_t id, bool alias) {
     stage *s = p->s;
     unsigned idx = s->schema.count;
-    if (idx >= TEAL_FIELDS) return TEAL_RESOURCE_LIMIT;
-    teal_field *f = &s->schema.fields[idx];
+    if (idx >= AUK_FIELDS) return AUK_RESOURCE_LIMIT;
+    auk_field *f = &s->schema.fields[idx];
     ins n = p->plan->code[id];
     if (alias && (take(p, "as") || (duck(p) && ident(current(p)) && !sql_clause(current(p))))) {
         p->named[idx] = true;
         TRY(sql_name(p, f->name));
     } else if (n.op == OP_FIELD) {
-        const teal_schema *l = r_fields(p->plan, s->left);
+        const auk_schema *l = r_fields(p->plan, s->left);
         int side = n.val >= l->count;
         strcpy(f->name, p->names[side][n.val - (side ? l->count : 0)]);
     } else snprintf(f->name, sizeof(f->name), "column%u", idx + 1);
     if ((p->plan->features & R_DUCK_TYPES) && n.op == OP_LIT && n.missing)
-        p->plan->code[id].type = n.type = KIND(TEAL_SQLNULL);
+        p->plan->code[id].type = n.type = KIND(AUK_SQLNULL);
     f->type = n.type;
     s->values[idx] = id;
     s->schema.count++;
-    return TEAL_OK;
+    return AUK_OK;
 }
-teal_status sql_start(parser *p) {
-    if (p->plan->stages >= R_STAGES) return TEAL_RESOURCE_LIMIT;
+auk_status sql_start(parser *p) {
+    if (p->plan->stages >= R_STAGES) return AUK_RESOURCE_LIMIT;
     p->s = p->plan->steps + p->plan->stages++;
     p->s->lo = (uint16_t)(p->plan->nodes + 1);
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* A generator owns only its argument expressions. The consumer streams
  * its BIGINT values, so no catalog registration or temporary table is needed. */
-static teal_status series_input(parser *p, uint16_t *id, bool inclusive) {
+static auk_status series_input(parser *p, uint16_t *id, bool inclusive) {
     stage *parent = p->s;
     TRY(sql_start(p));
     stage *s = p->s;
@@ -227,7 +227,7 @@ static teal_status series_input(parser *p, uint16_t *id, bool inclusive) {
     int count = 0;
     do {
         if (count == 3 || current(p).kind == ')')
-            return fail(p, TEAL_BINDING, "expected one to three integer bounds");
+            return fail(p, AUK_BINDING, "expected one to three integer bounds");
         TRY(sql_expr(p, 1, 0, &args[count++]));
     } while (pop(p, ','));
     NEED(pop(p, ')'), "expected ) after series bounds");
@@ -235,32 +235,32 @@ static teal_status series_input(parser *p, uint16_t *id, bool inclusive) {
         const ins *step = p->plan->code + args[2];
         if (p->plan->code[args[0]].op == OP_LIT && !p->plan->code[args[0]].missing &&
             p->plan->code[args[1]].op == OP_LIT && !p->plan->code[args[1]].missing && step->op == OP_LIT &&
-            !step->missing && !step->val && (step->type.id == TEAL_INTEGER || step->type.id == TEAL_BIGINT))
-            return fail(p, TEAL_BINDING, "interval cannot be 0!");
+            !step->missing && !step->val && (step->type.id == AUK_INTEGER || step->type.id == AUK_BIGINT))
+            return fail(p, AUK_BINDING, "interval cannot be 0!");
     }
     TRY(sql_node(p, (ins){.op = OP_SERIES, .val = inclusive, .a = args[0], .b = args[1], .c = args[2]},
                  s->values));
     s->schema.count = 1;
-    s->schema.fields[0].type = KIND(TEAL_BIGINT);
+    s->schema.fields[0].type = KIND(AUK_BIGINT);
     strcpy(s->schema.fields[0].name, inclusive ? "generate_series" : "range");
     s->hi = p->plan->nodes + 1;
     *id = R_SOURCE + (uint16_t)(s - p->plan->steps);
     p->s = parent;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status append_union(parser *p, int left, int right, bool all) {
+static auk_status append_union(parser *p, int left, int right, bool all) {
     TRY(sql_start(p));
     stage *s = p->s;
     s->left = (uint16_t)left;
     s->right = (uint16_t)right;
     s->concat = 1;
     s->distinct = !all;
-    if (r_union_schema(p->plan, s, &s->schema)) return fail(p, TEAL_BINDING, "incompatible UNION columns");
+    if (r_union_schema(p->plan, s, &s->schema)) return fail(p, AUK_BINDING, "incompatible UNION columns");
     s->hi = s->lo;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status values_query(parser *p) {
+static auk_status values_query(parser *p) {
     NEED(take(p, "values"), "expected VALUES");
     TRY(sql_start(p));
     stage *s = p->s;
@@ -270,31 +270,31 @@ static teal_status values_query(parser *p) {
         NEED(pop(p, '('), "expected ( after VALUES");
         unsigned count = 0;
         do {
-            if (count == TEAL_FIELDS || at > R_NODES) return TEAL_RESOURCE_LIMIT;
+            if (count == AUK_FIELDS || at > R_NODES) return AUK_RESOURCE_LIMIT;
             uint16_t id;
             TRY(sql_expr(p, 1, 0, &id));
             p->plan->tuples[at++] = id;
             ++count;
         } while (pop(p, ','));
         NEED(pop(p, ')'), "expected ) after VALUES row");
-        if (width && count != width) return fail(p, TEAL_BINDING, "VALUES rows must have the same width");
+        if (width && count != width) return fail(p, AUK_BINDING, "VALUES rows must have the same width");
         width = count;
         ++opt->value_rows;
     } while (pop(p, ','));
     s->hi = p->plan->nodes + 1;
     s->schema.count = width;
     for (unsigned j = 0; j < width; j++) {
-        teal_field *field = s->schema.fields + j;
+        auk_field *field = s->schema.fields + j;
         bool untyped;
         TRY(r_values_type(p->plan, s, j, &field->type, &untyped));
-        snprintf(field->name, TEAL_NAME, "col%u", j);
+        snprintf(field->name, AUK_NAME, "col%u", j);
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* Replace each nested SELECT with a token pointing to its result stage.
  * Its closing token remains in the original array for diagnostics. */
-static teal_status children(parser *p, int begin, int end) {
+static auk_status children(parser *p, int begin, int end) {
     int save = p->at, depth = 0;
     for (p->at = begin; p->at < end; p->at++) {
         tok *t = p->tokens + p->at;
@@ -312,33 +312,33 @@ static teal_status children(parser *p, int begin, int end) {
         else if (t->kind == ')') --depth;
     }
     p->at = save;
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status group_term(parser *p) {
+static auk_status group_term(parser *p) {
     stage *s = p->s;
-    if (s->ngroup == R_KEYS) return TEAL_RESOURCE_LIMIT;
+    if (s->ngroup == R_KEYS) return AUK_RESOURCE_LIMIT;
     tok t = current(p), next = p->tokens[p->at + 1];
-    if (word(t, "default")) return fail(p, TEAL_BINDING, "GROUP BY clause cannot contain DEFAULT");
+    if (word(t, "default")) return fail(p, AUK_BINDING, "GROUP BY clause cannot contain DEFAULT");
     bool alone = !next.kind || next.kind == ',' || next.kind == ')' || next.kind == ';' || sql_clause(next);
     uint16_t id = 0;
     if (t.kind == NUM && alone && !memchr(t.p, '.', t.n)) {
         int64_t pos;
-        if (!teal_parse_i64(t.p, t.n, &pos) || pos < 1 || pos > s->schema.count)
-            return fail(p, TEAL_BINDING,
+        if (!auk_parse_i64(t.p, t.n, &pos) || pos < 1 || pos > s->schema.count)
+            return fail(p, AUK_BINDING,
                         r_detail("GROUP BY term out of range - should be between 1 and %u", s->schema.count));
         id = s->values[pos - 1];
         p->at++;
     } else if (ident(t) && next.kind != '.' && next.kind != '(') {
-        char label[TEAL_NAME];
+        char label[AUK_NAME];
         dtype type;
         TRY(sql_copy_tok(t, label, sizeof(label)));
         if (sql_resolve(p, "", label, &type) == -1) {
             for (unsigned i = 0; i < s->schema.count; i++)
                 if (!strcasecmp(label, s->schema.fields[i].name)) {
                     if (!alone)
-                        return fail(p, TEAL_BINDING,
+                        return fail(p, AUK_BINDING,
                                     "aliases cannot be used as part of an expression in the GROUP BY");
-                    if (id) return fail(p, TEAL_BINDING, "ambiguous grouping alias");
+                    if (id) return fail(p, AUK_BINDING, "ambiguous grouping alias");
                     id = s->values[i];
                 }
             if (id) p->at++;
@@ -349,20 +349,20 @@ static teal_status group_term(parser *p) {
         TRY(sql_expr(p, 1, 0, &id));
         p->grouping = false;
     }
-    if (r_agg_op(p->plan->code[id].op)) return fail(p, TEAL_BINDING, "GROUP BY clause cannot contain aggregates");
+    if (r_agg_op(p->plan->code[id].op)) return fail(p, AUK_BINDING, "GROUP BY clause cannot contain aggregates");
     if (p->plan->code[id].op == OP_FIELD) s->groups[s->ngroup] = (uint8_t)p->plan->code[id].val;
     else p->plan->options[s - p->plan->steps].group[s->ngroup] = id;
     s->ngroup++;
-    return TEAL_OK;
+    return AUK_OK;
 }
 
 /* An aggregate whose only column references are to the enclosing
  * SELECT belongs to that SELECT. Children are bound first, so move the
  * expression tree when its parent's instruction interval opens. The
  * original result slot remains a typed reference for the child. */
-static teal_status move_outer(parser *p, unsigned id, unsigned depth, uint16_t *dest) {
-    if (!id) return TEAL_OK;
-    if (depth > R_DEPTH) return TEAL_RESOURCE_LIMIT;
+static auk_status move_outer(parser *p, unsigned id, unsigned depth, uint16_t *dest) {
+    if (!id) return AUK_OK;
+    if (depth > R_DEPTH) return AUK_RESOURCE_LIMIT;
     ins *original = p->plan->code + id;
     ins copy = *original;
     if (copy.op == OP_OUTER) copy.op = OP_FIELD;
@@ -370,11 +370,11 @@ static teal_status move_outer(parser *p, unsigned id, unsigned depth, uint16_t *
     TRY(move_outer(p, copy.b, depth + 1, &copy.b));
     TRY(move_outer(p, copy.c, depth + 1, &copy.c));
     TRY(sql_node(p, copy, dest));
-    *original = (ins){.op = OP_LIT, .type = KIND(TEAL_BIGINT)};
-    return TEAL_OK;
+    *original = (ins){.op = OP_LIT, .type = KIND(AUK_BIGINT)};
+    return AUK_OK;
 }
 
-static teal_status lift_aggregates(parser *p, unsigned child) {
+static auk_status lift_aggregates(parser *p, unsigned child) {
     const stage *s = p->plan->steps + child;
     enum { LOCAL = 1, OUTER = 2 };
     uint8_t scope[R_NODES + 1] = {0};
@@ -391,10 +391,10 @@ static teal_status lift_aggregates(parser *p, unsigned child) {
             *n = (ins){.op = OP_PARENT_AGG, .type = type, .val = target};
         }
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 
-static teal_status select_part(parser *p) {
+static auk_status select_part(parser *p) {
     NEED(take(p, "select"), "expected SELECT");
     stage input = {0};
     bool on = false, cross = false;
@@ -422,11 +422,11 @@ static teal_status select_part(parser *p) {
     int end = p->at;
     NEED(end != begin, "SELECT clause without selection list");
     unsigned width = 0;
-    uint8_t star_slots[TEAL_FIELDS];
-    for (unsigned i = 0; i < TEAL_FIELDS; i++) star_slots[i] = (uint8_t)i;
+    uint8_t star_slots[AUK_FIELDS];
+    for (unsigned i = 0; i < AUK_FIELDS; i++) star_slots[i] = (uint8_t)i;
     if (take(p, "from")) {
         TRY(sql_relation_id(p, 0, &s->left));
-        const teal_schema *l = r_fields(p->plan, s->left);
+        const auk_schema *l = r_fields(p->plan, s->left);
         width = l->count;
         if (current(p).kind == ',') {
             TRY(sql_join_list(p, s, begin, end, &width, star_slots, &cross));
@@ -484,8 +484,8 @@ static teal_status select_part(parser *p) {
     p->at = begin;
     do {
         if (pop(p, '*')) {
-            if (!width) return fail(p, TEAL_BINDING, "SELECT * requires a table");
-            if (width > TEAL_FIELDS) return TEAL_RESOURCE_LIMIT;
+            if (!width) return fail(p, AUK_BINDING, "SELECT * requires a table");
+            if (width > AUK_FIELDS) return AUK_RESOURCE_LIMIT;
             for (unsigned i = 0; i < width; i++) {
                 uint16_t id;
                 TRY(sql_node(p, (ins){.op = OP_FIELD, .val = star_slots[i]}, &id));
@@ -524,7 +524,7 @@ static teal_status select_part(parser *p) {
         bool window = false;
         for (unsigned i = 0; i < s->schema.count; i++)
             if (p->plan->code[s->values[i]].op == OP_WINDOW) window = true;
-        if (!window) return fail(p, TEAL_BINDING, "QUALIFY requires a projected window function");
+        if (!window) return fail(p, AUK_BINDING, "QUALIFY requires a projected window function");
         /* Lower the post-window predicate to a filter over the projection.
          * DISTINCT, final sorting and limits belong to the outer stage. */
         int inner = (int)p->plan->stages - 1;
@@ -545,7 +545,7 @@ static teal_status select_part(parser *p) {
         p->filtering = false;
         p->s->hi = p->plan->nodes + 1;
     }
-    return TEAL_OK;
+    return AUK_OK;
 }
 /* A set result can be ordered by a name or projected expression from
  * either branch. Match a complete key, including literal contents. */
@@ -593,7 +593,7 @@ static int union_order(parser *p, const stage *s) {
     return pos;
 }
 
-static teal_status query(parser *p) {
+static auk_status query(parser *p) {
     TRY(select_part(p));
     while (take(p, "union")) {
         bool all = take(p, "all");
@@ -638,7 +638,7 @@ static teal_status query(parser *p) {
                 s->order[s->norder++] = k;
             }
         } else do {
-                if (s->norder == R_KEYS) return TEAL_RESOURCE_LIMIT;
+                if (s->norder == R_KEYS) return AUK_RESOURCE_LIMIT;
                 sort_key *k = &s->order[s->norder++];
                 int pos = -1;
                 k->first = p->options.nulls_first;
@@ -649,18 +649,18 @@ static teal_status query(parser *p) {
                                   word(after, "limit") || word(after, "offset");
                 if (t.kind == NUM && standalone) {
                     int64_t v;
-                    NEED(teal_parse_i64(t.p, t.n, &v) && v >= 1 && v <= s->schema.count,
+                    NEED(auk_parse_i64(t.p, t.n, &v) && v >= 1 && v <= s->schema.count,
                          "invalid ORDER BY number");
                     pos = (int)v - 1;
                     p->at++;
                 } else if (ident(t) && standalone) {
-                    char key[TEAL_NAME];
+                    char key[AUK_NAME];
                     TRY(sql_copy_tok(t, key, sizeof(key)));
                     for (unsigned i = 0; i < s->schema.count; i++)
                         if (!strcasecmp(key, s->schema.fields[i].name)) {
                             if (pos != -1) {
                                 if (s->concat || p->named[pos] == p->named[i])
-                                    return fail(p, TEAL_BINDING, "ambiguous ORDER BY name");
+                                    return fail(p, AUK_BINDING, "ambiguous ORDER BY name");
                                 if (p->named[pos]) continue;
                             }
                             pos = (int)i;
@@ -669,16 +669,16 @@ static teal_status query(parser *p) {
                 }
                 if (pos < 0 && combined) {
                     pos = union_order(p, combined);
-                    if (pos == -2) return fail(p, TEAL_BINDING, "ambiguous UNION ordering");
+                    if (pos == -2) return fail(p, AUK_BINDING, "ambiguous UNION ordering");
                 }
                 if (pos < 0) {
-                    if (s->concat) return fail(p, TEAL_BINDING, "UNION ordering requires an output column");
+                    if (s->concat) return fail(p, AUK_BINDING, "UNION ordering requires an output column");
                     uint16_t id;
                     TRY(sql_expr(p, 1, 0, &id));
                     ins n = p->plan->code[id];
                     if (duck(p) && !p->options.allow_non_integer_order && n.op == OP_LIT &&
                         (n.missing || !r_integer(n.type)))
-                        return fail(p, TEAL_BINDING, "ORDER BY non-integer literal has no effect");
+                        return fail(p, AUK_BINDING, "ORDER BY non-integer literal has no effect");
                     if (n.op == OP_FIELD)
                         for (unsigned i = 0; i < s->schema.count; i++) {
                             ins selected = p->plan->code[s->values[i]];
@@ -702,12 +702,12 @@ static teal_status query(parser *p) {
     if (has_limit || word(current(p), "offset")) {
         if (has_limit) {
             if (sql_aggregate_op(current(p)))
-                return fail(p, TEAL_BINDING, "Aggregate functions are not supported here");
+                return fail(p, AUK_BINDING, "Aggregate functions are not supported here");
             if (word(current(p), "row_number"))
-                return fail(p, TEAL_BINDING, "Window functions are not supported here");
+                return fail(p, AUK_BINDING, "Window functions are not supported here");
             if (word(current(p), "date"))
-                return fail(p, TEAL_CONVERSION, "Unimplemented type for cast (DATE -> BIGINT)");
-            if (ident(current(p))) return fail(p, TEAL_BINDING, "Referenced column not found in the LIMIT scope");
+                return fail(p, AUK_CONVERSION, "Unimplemented type for cast (DATE -> BIGINT)");
+            if (ident(current(p))) return fail(p, AUK_BINDING, "Referenced column not found in the LIMIT scope");
             NEED(current(p).kind == NUM || current(p).kind == '?' || current(p).kind == SUBQUERY,
                  "expected LIMIT value");
             if (duck(p) && !s->concat) TRY(sql_expr(p, 1, 0, &s->limit));
@@ -720,25 +720,25 @@ static teal_status query(parser *p) {
         }
     }
     s->hi = (uint16_t)(p->plan->nodes + 1);
-    return TEAL_OK;
+    return AUK_OK;
 }
-static teal_status query_block(parser *p) {
+static auk_status query_block(parser *p) {
     int local = p->ctes;
     if (take(p, "with")) {
         if (duck(p)) take(p, "recursive"); /* Acyclic entries are still ordinary CTEs. */
         do {
-            if (p->ctes >= R_STAGES) return TEAL_RESOURCE_LIMIT;
+            if (p->ctes >= R_STAGES) return AUK_RESOURCE_LIMIT;
             char *label = p->cte[p->ctes];
             TRY(sql_name(p, label));
             for (int i = local; i < p->ctes; i++)
                 if (!strcasecmp(label, p->cte[i]))
-                    return fail(p, TEAL_SYNTAX, r_detail("Duplicate CTE name \"%s\"", label));
+                    return fail(p, AUK_SYNTAX, r_detail("Duplicate CTE name \"%s\"", label));
             int labels = 0;
             unsigned count = 0;
             if (current(p).kind == '(') {
                 labels = p->at++;
                 do {
-                    char column[TEAL_NAME];
+                    char column[AUK_NAME];
                     TRY(sql_name(p, column));
                     count++;
                 } while (pop(p, ','));
@@ -750,45 +750,45 @@ static teal_status query_block(parser *p) {
             TRY(sql_nested(p, false, word(current(p), "values"), &ref));
             p->inside_cte = false;
             NEED(pop(p, ')'), "expected ) after CTE");
-            if (count > r_fields(p->plan, ref)->count) return fail(p, TEAL_BINDING, "too many CTE column names");
+            if (count > r_fields(p->plan, ref)->count) return fail(p, AUK_BINDING, "too many CTE column names");
             p->cte_labels[p->ctes] = labels;
             p->result[p->ctes++] = ref - R_SOURCE;
         } while (pop(p, ','));
     }
     return word(current(p), "values") ? values_query(p) : query(p);
 }
-static teal_status parse(parser *p) {
+static auk_status parse(parser *p) {
     TRY(sql_lex(p));
-    if ((unsigned)p->params != p->plan->params) return TEAL_ARGUMENT_COUNT;
+    if ((unsigned)p->params != p->plan->params) return AUK_ARGUMENT_COUNT;
     p->plan->explain = take(p, "explain");
     TRY(query_block(p));
     pop(p, ';');
     NEED(!current(p).kind, "unexpected token");
     const char *reason = NULL;
-    teal_status rc = r_check_program(p->cat, p->plan, &reason);
-    return rc ? fail(p, rc, reason ? reason : "incompatible query types, grouping or sort keys") : TEAL_OK;
+    auk_status rc = r_check_program(p->cat, p->plan, &reason);
+    return rc ? fail(p, rc, reason ? reason : "incompatible query types, grouping or sort keys") : AUK_OK;
 }
-teal_status teal_compile_ex(const teal_catalog *catalog, const char *sql, const dtype *args, size_t n,
-                            const teal_compile_options *options, teal_program **out, teal_error *error) {
-    if (error) *error = (teal_error){0};
-    if (!out) return TEAL_INVALID;
+auk_status auk_compile_ex(const auk_catalog *catalog, const char *sql, const dtype *args, size_t n,
+                            const auk_compile_options *options, auk_program **out, auk_error *error) {
+    if (error) *error = (auk_error){0};
+    if (!out) return AUK_INVALID;
     *out = NULL;
-    if (!catalog || !sql || n > R_PARAMS || (n && !args)) return TEAL_INVALID;
+    if (!catalog || !sql || n > R_PARAMS || (n && !args)) return AUK_INVALID;
     for (size_t i = 0; i < n; i++)
-        if (!r_type(args[i])) return TEAL_INVALID;
-    if (options && options->dialect != TEAL_NATIVE && options->dialect != TEAL_DUCKDB_2) return TEAL_INVALID;
+        if (!r_type(args[i])) return AUK_INVALID;
+    if (options && options->dialect != AUK_NATIVE && options->dialect != AUK_DUCKDB_2) return AUK_INVALID;
     parser *p = calloc(1, sizeof(*p));
-    if (!p) return TEAL_NO_MEMORY;
+    if (!p) return AUK_NO_MEMORY;
     p->tokens = calloc(TOKENS, sizeof(tok));
     if (!p->tokens) {
         free(p);
-        return TEAL_NO_MEMORY;
+        return AUK_NO_MEMORY;
     }
-    p->plan = calloc(1, sizeof(teal_program));
+    p->plan = calloc(1, sizeof(auk_program));
     if (!p->plan) {
         free(p->tokens);
         free(p);
-        return TEAL_NO_MEMORY;
+        return AUK_NO_MEMORY;
     }
     if (options) p->options = *options;
     p->plan->features =
@@ -800,7 +800,7 @@ teal_status teal_compile_ex(const teal_catalog *catalog, const char *sql, const 
     p->error = error;
     p->plan->params = (uint32_t)n;
     if (n) memcpy(p->plan->args, args, n * sizeof(*args));
-    teal_status rc = parse(p);
+    auk_status rc = parse(p);
     if (!rc) *out = p->plan;
     else free(p->plan);
     free(p->tokens);
@@ -808,7 +808,7 @@ teal_status teal_compile_ex(const teal_catalog *catalog, const char *sql, const 
     return rc;
 }
 
-teal_status teal_compile(const teal_catalog *c, const char *sql, const dtype *args, size_t n, teal_program **out,
-                         teal_error *error) {
-    return teal_compile_ex(c, sql, args, n, NULL, out, error);
+auk_status auk_compile(const auk_catalog *c, const char *sql, const dtype *args, size_t n, auk_program **out,
+                         auk_error *error) {
+    return auk_compile_ex(c, sql, args, n, NULL, out, error);
 }

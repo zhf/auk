@@ -10,7 +10,7 @@ export function decimal(value: string): Typed;
 export function date(value: string): Typed;
 export function timestamp(value: string): Typed;
 export function timestampTZ(value: string): Typed;
-export class TealError extends Error {
+export class AukError extends Error {
   readonly code: number;
   constructor(message: string, code: number);
 }

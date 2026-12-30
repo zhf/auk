@@ -14,8 +14,8 @@ def smoke(root):
                 "duckdb_appender.c": b"rows=4 west_values=1 sum=8\n"}
     cc = os.environ.get("HOST_CC", "cc")
     for mode, args in (
-        ("static", ["lib/libteal_duckdb.a"]),
-        ("shared", ["-Llib", "-lteal_duckdb", f"-Wl,-rpath,{root/'lib'}"]),
+        ("static", ["lib/libauk_duckdb.a"]),
+        ("shared", ["-Llib", "-lauk_duckdb", f"-Wl,-rpath,{root/'lib'}"]),
     ):
         exe = root / ("check-" + mode)
         for source, expected in examples.items():
@@ -30,14 +30,14 @@ def smoke(root):
 def main(out, shared):
     dest = out / "release"
     dest.mkdir(exist_ok=True)
-    version = run(out / "teal", "--version").decode().strip().split()[-1]
+    version = run(out / "auk", "--version").decode().strip().split()[-1]
     suffix = f"{version}-{platform.system().lower()}-{platform.machine()}"
     source = Path("compat/duckdb")
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
-        folder = Path(scratch) / ("teal-duckdb-c-" + suffix)
+        folder = Path(scratch) / ("auk-duckdb-c-" + suffix)
         for name in ("lib", "include", "examples"):
             (folder / name).mkdir(parents=True)
-        for name in ("duckdb.h", "teal_duckdb.h"):
+        for name in ("duckdb.h", "auk_duckdb.h"):
             shutil.copy2(source / name, folder / "include")
         for name in ("README.md", "DUCKDB-LICENSE"):
             shutil.copy2(source / name, folder)
