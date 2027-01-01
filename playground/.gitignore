@@ -1,0 +1,7 @@
+node_modules/
+public/aukdb/
+public/data/
+public/logo/
+test-results/
+playwright-report/
+tests/fixtures/

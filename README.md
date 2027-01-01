@@ -506,6 +506,10 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make wasm-ubsan` | Run the browser tests with undefined-behavior checks |
 | `make bench-wasm` | Measure browser startup, file scans, column caching and grouped queries |
 | `make package-wasm` | Test and pack both browser modules as a local npm archive |
+| `make playground` | Build the [browser SQL playground](playground/README.md) into `build/playground/` |
+| `make playground-dev` | Run the playground with Vite and hot reload on localhost |
+| `make playground-serve` | Serve the production build with the site headers; add `ISOLATE=1` for threads |
+| `make playground-test` | Run the playground's Playwright tests in Chrome |
 | `make agent-test` | Check host cancellation, source replacement and the JSON CLI contract |
 | `make agent-reference` | Repeat the agent stories with DuckDB and a Parquet fixture |
 | `make agent-lib` | Build the optional C agent interface with the host compiler |

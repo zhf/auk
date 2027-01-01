@@ -410,6 +410,22 @@ package-wasm: wasm-test
 	    "$$sdk/system/lib/compiler-rt/LICENSE.TXT" > $(WASM_DIR)/NOTICE.txt
 	@cd $(WASM_DIR) && npm pack --silent --pack-destination ../packages
 
+# Browser SQL playground (playground/README.md). Frontend dependencies stay in
+# playground/node_modules and never enter the native build.
+PLAYGROUND_ENV = AUK_WASM_DIR="$(abspath $(WASM_DIR))" AUK_PLAYGROUND_OUT="$(abspath $(OUT)/playground)"
+.PHONY: playground playground-deps playground-dev playground-serve playground-test
+playground/node_modules/.package-lock.json: playground/package.json
+	@cd playground && npm ci --no-fund --no-audit
+playground-deps: playground/node_modules/.package-lock.json
+playground: wasm wasm-threads playground-deps
+	@cd playground && $(PLAYGROUND_ENV) npm run --silent build
+playground-dev: wasm wasm-threads playground-deps
+	@cd playground && $(PLAYGROUND_ENV) npm run --silent dev
+playground-serve: playground
+	@cd playground && node scripts/serve.mjs --dir "$(abspath $(OUT)/playground)" $(if $(ISOLATE),--isolate)
+playground-test: playground
+	@cd playground && $(PLAYGROUND_ENV) npx playwright test
+
 package:
 	@$(MAKE) OUT=$(OUT)/release OPT=-Os all runtime
 	@$(PYTHON) -B tools/package.py $(OUT)/release
