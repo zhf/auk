@@ -4,7 +4,7 @@ Auk uses [FTLC](https://rysana.com/ftlc) to compile its C programs. Auk's own SQ
 
 ## Local installation
 
-The pinned version is [**0.5.5**](https://github.com/rysana-os/ftlc/releases/tag/0.5.5). Use a native Apple Silicon terminal on the M3 Max. The bootstrap helper supports arm64 macOS, x86-64 Linux and arm64 Linux. The [official macOS target](https://github.com/rysana-os/ftlc/blob/master/docs/targets/a64-macos.md) is experimental and requires Apple silicon. The pinned helper has no Intel Mac target.
+The pinned version is [**0.5.11**](https://github.com/rysana-os/ftlc/releases/tag/0.5.11). Use a native Apple Silicon terminal on the M3 Max. The bootstrap helper supports arm64 macOS, x86-64 Linux and arm64 Linux. The [official macOS target](https://github.com/rysana-os/ftlc/blob/master/docs/targets/a64-macos.md) is experimental and requires Apple silicon. The pinned helper has no Intel Mac target.
 
 ```sh
 make doctor
@@ -14,7 +14,7 @@ make doctor
 make check
 ```
 
-The bootstrap step uses a POSIX shell, Make, curl, awk, mktemp and either sha256sum or shasum. It downloads one executable from the pinned GitHub release. It checks the bytes against [the pinned manifest](../tools/ftlc-0.5.5.sha256), taken from [the release checksums](https://github.com/rysana-os/ftlc/releases/download/0.5.5/checksums.txt). It reuses a matching local installation and stops on a mismatch. It does not edit PATH or shell profiles. Normal builds require no downloads.
+The bootstrap step uses a POSIX shell, Make, curl, awk, mktemp and either sha256sum or shasum. It downloads one executable from the pinned GitHub release. It checks the bytes against [the pinned manifest](../tools/ftlc-0.5.11.sha256), taken from [the release checksums](https://github.com/rysana-os/ftlc/releases/download/0.5.11/checksums.txt). It reuses a matching local installation and stops on a mismatch. It does not edit PATH or shell profiles. Normal builds require no downloads.
 
 If FTLC is already installed, use it from PATH or specify its location. An explicit path overrides the local compiler. Without that override the local installation takes precedence over PATH.
 
@@ -108,7 +108,7 @@ Use `make bench-tpch-joins` for three focused runs. This target invokes the norm
 
 `make duckdb-api-test` is part of `make check` and `make ubsan`. It needs only FTLC and the standard Python test harness. Use `make duckdb-example` or `make bench-duckdb-api` for the FTLC C client and benchmark. The `DC_SRC` list adds the three `COMPILER` sources and the adapter sources in `compat/duckdb` to `RUNTIME`. Keep `-Iinclude -Isrc -Icompat/duckdb` on that one FTLC invocation. Use `make -Bn build/duckdb-example` to see the complete command.
 
-`make duckdb-libs` uses `HOST_CC` and `AR` for objects compatible with conventional system linkers. FTLC 0.5.5 uses its own intermediate object format. The host compiler uses C17, `-O2 -fPIC -fvisibility=hidden -pthread` and warnings as errors. The shared library exports the supported C entry points and the Auk registration helper. On macOS the shared link uses `-Wl,-dead_strip` to discard unreachable private functions. The static archive retains the complete object files. The [linking guide](../compat/duckdb/README.md) covers both variants. `make headers` checks the C++ declarations.
+`make duckdb-libs` uses `HOST_CC` and `AR` for objects compatible with conventional system linkers. FTLC 0.5.11 uses its own intermediate object format. The host compiler uses C17, `-O2 -fPIC -fvisibility=hidden -pthread` and warnings as errors. The shared library exports the supported C entry points and the Auk registration helper. On macOS the shared link uses `-Wl,-dead_strip` to discard unreachable private functions. The static archive retains the complete object files. The [linking guide](../compat/duckdb/README.md) covers both variants. `make headers` checks the C++ declarations.
 
 `make duckdb-compat` also uses `HOST_CXX` for an offline C++17 harness containing 12 upstream cases. Use `make duckdb-reference` in the DuckDB environment above to run [the shared clients](../tests/duckdb_api/compare.py) against both providers. `make package-duckdb` produces a separate archive and SHA-256 sidecar in `build/release`. It compiles and runs the example twice from extracted files, once with each library. The regular full source archive includes the adapter sources and tests. The runtime-only archive omits them.
 
@@ -142,7 +142,7 @@ Add `src/catalog/compile.c`, `src/catalog/expressions.c` and `src/catalog/joins.
 
 ## Linux verification
 
-The M6 run on Ubuntu 24.04 used FTLC 0.4.28 for x86-64 Linux, Python 3.12.3 and GCC 13.3.0. The native tests require a local writable filesystem, POSIX threads, file locking, `fork`, signals and directory sync. Use `make doctor` before building. When a host cannot reach the release site, transfer the appropriate FTLC binary, check it against the matching entry in [the manifest](../tools/ftlc-0.5.5.sha256) on the target, then set `FTLC` to its absolute path. No system installation is required.
+The M6 run on Ubuntu 24.04 used FTLC 0.4.28 for x86-64 Linux, Python 3.12.3 and GCC 13.3.0. The native tests require a local writable filesystem, POSIX threads, file locking, `fork`, signals and directory sync. Use `make doctor` before building. When a host cannot reach the release site, transfer the appropriate FTLC binary, check it against the matching entry in [the manifest](../tools/ftlc-0.5.11.sha256) on the target, then set `FTLC` to its absolute path. No system installation is required.
 
 ```sh
 make check

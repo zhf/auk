@@ -157,7 +157,7 @@ Singapore,2,55.98,1
 
 ## Run a range query
 
-Use a native Apple Silicon or Linux shell with Make and FTLC. The tests also need Python 3.9+ and its standard library. Start with `make doctor`. If FTLC is missing or reports a different version, run `make bootstrap` to install the checksum-pinned [0.5.5 release](https://github.com/rysana-os/ftlc/releases/tag/0.5.5) locally, then repeat `make doctor`. See the [toolchain guide](docs/TOOLCHAIN.md) for supported targets and compiler overrides.
+Use a native Apple Silicon or Linux shell with Make and FTLC. The tests also need Python 3.9+ and its standard library. Start with `make doctor`. If FTLC is missing or reports a different version, run `make bootstrap` to install the checksum-pinned [0.5.11 release](https://github.com/rysana-os/ftlc/releases/tag/0.5.11) locally, then repeat `make doctor`. See the [toolchain guide](docs/TOOLCHAIN.md) for supported targets and compiler overrides.
 
 ```sh
 make doctor

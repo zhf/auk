@@ -16,7 +16,7 @@ static uint64_t peak_rss(void) {
     struct rusage usage;
     check(!getrusage(RUSAGE_SELF, &usage), "peak RSS");
     uint64_t bytes = (uint64_t)usage.ru_maxrss;
-    /* FTLC 0.5.5 exposes KiB even on Darwin. The host macOS C library
+    /* FTLC 0.5.11 exposes KiB even on Darwin. The host macOS C library
      * reports bytes. Compare with /usr/bin/time -l when changing FTLC. */
 #if defined(__linux__) || defined(__FTLC__)
     bytes *= 1024;

@@ -1,6 +1,6 @@
 # Source builds use the project's FTLC if installed, otherwise ftlc on PATH.
 # Explicit FTLC=/path/to/ftlc takes precedence. Host tools have their own target.
-LOCAL_FTLC := .tools/ftlc-0.5.5/bin/ftlc
+LOCAL_FTLC := .tools/ftlc-0.5.11/bin/ftlc
 FTLC ?= $(if $(wildcard $(LOCAL_FTLC)),$(LOCAL_FTLC),ftlc)
 HOST_CC ?= cc
 HOST_CXX ?= c++

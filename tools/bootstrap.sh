@@ -2,7 +2,7 @@
 # Fetch exactly the pinned compiler for this repository. Never touch shell startup files.
 set -eu
 cd "$(dirname "$0")/.."
-version=0.5.5
+version=0.5.11
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64|Linux:amd64) package=ftlc-x64-linux ;;
     Linux:arm64|Linux:aarch64) package=ftlc-a64-linux ;;
