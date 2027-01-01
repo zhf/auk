@@ -28,7 +28,8 @@ typedef struct {
     char name[AUK_NAME];
     auk_schema schema;
 } relation;
-typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED, R_META, R_KEPT } source_kind;
+typedef enum { R_CSV, R_PACK, R_MEMORY, R_ARROW, R_PARQUET, R_STREAM, R_DB, R_STORED, R_META, R_KEPT, R_DUCKFILE } source_kind;
+typedef struct df_table df_table;
 typedef struct {
     uint64_t length;
     size_t buffered;
@@ -57,6 +58,7 @@ typedef struct {
     spool *file;
     uint64_t rows;
     auk_db *reader;
+    df_table *duck;
     auk_storage_info info;
 } source;
 enum { R_MACROS = 8, R_MACRO_ARGS = 8 };
@@ -88,6 +90,9 @@ void ag_reader_free(struct ag_reader *);
 auk_status ag_reader_output(struct ag_reader *, const auk_schema *, auk_output **);
 auk_status ag_metadata(const source *, visitor, void *);
 #endif
+void df_release(df_table *);
+void r_parallel(unsigned, void *(*)(void *), void *, size_t);
+auk_status df_visit(const source *, visitor, void *, auk_error *, const scan_filter *);
 auk_status r_scan(const source *, visitor, void *, auk_error *, const scan_filter *);
 auk_status r_parquet(const char *, auk_schema *, visitor, void *);
 auk_status r_scan_arrow(const source *, visitor, void *);
@@ -95,6 +100,7 @@ auk_status r_valid(dtype, cell);
 bool r_type(dtype);
 const char *r_type_name(dtype, char *decimal);
 const char *r_detail(const char *, ...);
+auk_status r_attach_sql(const char *sql, char *path, size_t capacity, char *alias, const char **query);
 auk_status r_check_program(const auk_catalog *, const auk_program *, const char **);
 bool r_same(dtype, dtype);
 bool r_schema(const auk_schema *, bool);

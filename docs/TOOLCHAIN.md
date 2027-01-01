@@ -79,6 +79,10 @@ make OUT=build/conformance/sanitized BENCH_PYTHON=build/duckdb-env/bin/python \
 
 The [CI workflow](../.github/workflows/preview.yml) runs the native and DuckDB catalog profiles against separate baselines after installing the optional dependencies. The ordinary `make check` uses the standard library to verify the test inventory and the harness itself.
 
+## DuckDB file tests
+
+The offline `make duckfile-test` runs under `make check` and `make ubsan`. With the DuckDB environment above, use `make duckfile-reference` to generate fresh databases and test both supported storage versions. Run `make tpch-setup` once and `make duckfile-tpch` for the [direct-file test](../tests/duckfile/tpch_read.py). The browser tests use the same frozen checkpoints as the native suite.
+
 ## TPC-H workload
 
 Use the DuckDB 2.0.1 Python environment above. `make tpch-setup` downloads the platform-specific extension with curl from DuckDB’s HTTPS extension repository. DuckDB checks its signature before the adapter tests use it. The local cache is `build/duckdb-extensions/`. This step does not install a global extension or change the production dependency list.
@@ -132,7 +136,8 @@ The [Makefile](../Makefile) defines `RUNTIME` for embedding a precompiled catalo
 
 ```text
 src/range/range.c src/range/types.c src/io/input.c src/io/checksum.c src/storage/storage.c src/storage/snapshot.c
-src/io/disk_join.c src/io/file.c src/io/parquet.c src/io/pages.c src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c
+src/io/disk_join.c src/io/file.c src/io/parquet.c src/io/pages.c
+src/duckfile/reader.c src/duckfile/scan.c src/duckfile/decode.c src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c
 src/exec/sort.c src/exec/group.c src/exec/aggregate.c src/exec/reduce.c src/exec/window.c src/exec/run.c src/exec/query.c src/exec/parallel.c src/catalog/arrow.c
 ```
 

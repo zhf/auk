@@ -408,6 +408,13 @@ auk_status dc_bind_sql(dc_statement *s, const char *sql, auk_error *e) {
     const char *p = space(s->sql);
     if (!*p) return fail(e, AUK_SYNTAX, "empty query");
     const char *head = p;
+    if (keyword(&head, "attach")) {
+        if (s->count || r_attach_sql(p, s->sql, strlen(s->sql) + 1, s->target, NULL))
+            return fail(e, AUK_SYNTAX, "expected ATTACH 'file.duckdb' AS name (READ_ONLY)");
+        s->command = DC_ATTACH;
+        s->kind = DUCKDB_STATEMENT_TYPE_ATTACH;
+        return AUK_OK;
+    }
     if (keyword(&head, "begin")) {
         s->command = DC_BEGIN;
         keyword(&head, "transaction");

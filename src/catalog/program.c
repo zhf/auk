@@ -558,12 +558,13 @@ auk_status r_eval_op(const auk_program *p, const ins *n, cell x, cell y, cell *o
 }
 
 /* EXISTS may stop on its first hit only if the skipped expressions and
- * projections cannot raise an error and the input is resident. */
+ * projections cannot raise an error and the input supports probes. */
 bool r_simple_exists(const auk_catalog *cat, const auk_program *p, const stage *s) {
     if (!cat || !s->left || s->left >= R_SOURCE || s->right || s->limit || p->options[s - p->steps].offset ||
-        s->ngroup || s->having || s->distinct || s->norder ||
-        r_find(cat, p->refs[s->left - 1].name)->kind != R_STORED)
+        s->ngroup || s->having || s->distinct || s->norder)
         return false;
+    const source *src = r_find(cat, p->refs[s->left - 1].name);
+    if (!src || (src->kind != R_STORED && src->kind != R_DUCKFILE)) return false;
     for (int i = s->lo; i < s->hi; i++) {
         int op = p->code[i].op;
         if (op != OP_FIELD && op != OP_OUTER && op != OP_LIT && (op < OP_EQ || op > OP_OR)) return false;
@@ -882,7 +883,8 @@ static auk_status save(FILE *f, void *arg) {
     auk_program *p = arg;
     bool named = p->params && p->param_names[0][0];
     uint32_t size = named ? sizeof(*p) : offsetof(auk_program, param_names);
-    plan_header h = {"AUK_PLAN", named ? 5u : 4u, size, auk_crc32((uint8_t *)p, size), sizeof(ins)};
+    plan_header h = {{0}, named ? 5u : 4u, size, auk_crc32((uint8_t *)p, size), sizeof(ins)};
+    memcpy(h.magic, "AUK_PLAN", sizeof(h.magic));
     if (fwrite(&h, 1, sizeof(h), f) != sizeof(h)) return AUK_IO;
     const uint8_t *src = (const uint8_t *)p;
     for (size_t i = 0; i < size;) {

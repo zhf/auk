@@ -226,7 +226,8 @@ int main(int argc, char **argv) {
                       (!strcmp(argv[1], "help") && argc >= 3 && !strcmp(argv[2], "--agent"))))
         return agent_cli(argc, argv);
 #endif
-    if (argc >= 2 && (!strcmp(argv[1], "pack") || !strcmp(argv[1], "run") || !strcmp(argv[1], "compile")))
+    if (argc >= 2 && (!strcmp(argv[1], "pack") || !strcmp(argv[1], "run") || !strcmp(argv[1], "compile") ||
+                      !strcmp(argv[1], "duckdb-info")))
         return r_cli(argc, argv);
     int qpos = argc >= 4 && !strcmp(argv[1], "--dialect") ? 3 : 1;
     if (argc > qpos && !strcmp(argv[qpos], "query")) {
@@ -264,6 +265,8 @@ int main(int argc, char **argv) {
         "       [--amount-type bigint|double|boolean|text|date|timestamp] [--lookup-type TYPE]\n"
         "       [--memory-limit BYTES] [--spill] [--stats]\n"
         "       auk query [--table NAME=PATH] [--schema NAME=TYPES] --sql SQL [--bind TYPE:VALUE] [--header]\n"
+        "       auk duckdb-info FILE\n"
+        "       auk query [--duckdb FILE | --attach ALIAS=FILE] --sql SQL [--workers N] [--header]\n"
         "       [--dialect native|duckdb] [--null-order first|last] [--null-on-division-by-zero] "
         "[--allow-constant-order]\n"
         "       auk pack --table NAME=PATH [--schema NAME=TYPES] --output FILE.aukpack\n"

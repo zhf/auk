@@ -183,11 +183,14 @@ duckdb_state dc_control(dc_statement *s, duckdb_result *out) {
                        begin ? "cannot start a transaction" : "no transaction is active");
     auk_status rc = dc_result(out, s, NULL, 0);
     if (rc) return dc_status(out, rc, NULL);
-    if (s->command == DC_MACRO || s->command == DC_CHECKPOINT) {
+    if (s->command == DC_MACRO || s->command == DC_CHECKPOINT || s->command == DC_ATTACH) {
         auk_error e = {0};
         bool automatic = false;
         if (c->db->options.read_only) rc = AUK_READ_ONLY;
-        else if (s->command == DC_CHECKPOINT) {
+        else if (s->command == DC_ATTACH) {
+            if (c->state != DC_IDLE || c->db->disk) rc = AUK_INCOMPATIBLE;
+            else rc = auk_catalog_attach_duckdb(c->db->catalog, s->sql, s->target, &e);
+        } else if (s->command == DC_CHECKPOINT) {
             if (c->state != DC_IDLE) rc = AUK_INVALID;
             else if (c->db->disk) rc = dc_disk_write(c->db, c->db->catalog);
         } else {

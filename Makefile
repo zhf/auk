@@ -19,7 +19,8 @@ SQL     := $(RANGE) $(addprefix src/range/,sql.c expr.c rows.c join.c spill.c) $
 ENGINE  := $(SQL) $(INPUT) $(PARQUET) src/range/stream.c
 DISK    := $(RANGE) $(INPUT) $(STORAGE) src/io/file.c
 NATIVE  := $(SQL) $(INPUT) $(STORAGE)
-CATALOG := src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c \
+DUCKFILE := src/duckfile/reader.c src/duckfile/scan.c src/duckfile/decode.c
+CATALOG := $(DUCKFILE) src/catalog/catalog.c src/exec/numeric.c src/catalog/program.c \
            $(addprefix src/exec/,sort.c group.c aggregate.c reduce.c window.c run.c query.c parallel.c) src/catalog/arrow.c
 RUNTIME := $(RANGE) $(INPUT) $(STORAGE) $(TEMP) $(PARQUET) $(CATALOG)
 COMPILER := src/catalog/compile.c src/catalog/expressions.c src/catalog/joins.c
@@ -63,7 +64,7 @@ BENCH_BINS := $(addprefix bench-,$(addsuffix -api,$(API_BENCH)))
 FT_PROGRAMS := auk agent-policy auk-runtime $(CORE_BINS) storage-fault range-bench readers files storage-write \
                open-direct open-sql growth conformance-probe duckdb-example duckdb-appender \
                $(API_BINS) duckdb-lifetime $(BENCH_BINS) bench-appender-api text-memory \
-               tpch-client session-test catalog-fault concurrent bench-transactions
+               tpch-client session-test catalog-fault concurrent bench-transactions duckfile-client
 FT_TARGETS := $(addprefix $(OUT)/,$(FT_PROGRAMS))
 HOST_TARGETS := $(addprefix $(OUT)/,$(addsuffix -host,$(CORE_TESTS) $(API_BINS) session))
 
@@ -86,6 +87,7 @@ $(OUT)/conformance-probe: $(RUNTIME) $(COMPILER) tests/conformance/probe.c
 $(OUT)/duckdb-example: $(DC_SRC) examples/duckdb_client.c
 $(OUT)/duckdb-appender: $(DC_SRC) examples/duckdb_appender.c
 $(OUT)/duckdb-lifetime: $(DC_SRC) tests/duckdb_api/lifetime.c
+$(OUT)/duckfile-client: $(DC_SRC) tests/duckfile/client.c
 $(OUT)/session-test $(OUT)/session-host: $(DC_SRC) tests/transactions/session.c
 $(OUT)/range-test $(OUT)/range-host: $(RANGE) tests/range_test.c
 $(OUT)/catalog-test $(OUT)/catalog-host: $(RUNTIME) $(COMPILER) tests/catalog_test.c
@@ -113,10 +115,18 @@ $(OUT)/tpch-client: $(DC_SRC) bench/tpch_client.c
 $(OUT)/bench-transactions: $(DC_SRC) bench/transactions.c
 
 .PHONY: check test portable ubsan fixtures demo size sql-contract catalog-contract storage-contract
-check: doctor agent-test test demo fixtures sql-contract storage-contract conformance-test duckdb-api-test transaction-stress durability-test size
+check: doctor agent-test test demo fixtures sql-contract storage-contract conformance-test duckdb-api-test duckfile-test transaction-stress durability-test size
 ubsan:
 	@$(MAKE) OUT=$(OUT)/ubsan OPT="-O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined" \
-	    test agent-test sql-contract storage-contract duckdb-api-test transaction-stress durability-test
+	    test agent-test sql-contract storage-contract duckdb-api-test duckfile-test transaction-stress durability-test
+.PHONY: duckfile-test duckfile-reference duckfile-tpch
+duckfile-test: $(OUT)/auk $(OUT)/auk-runtime $(OUT)/duckfile-client
+	@$(PYTHON) -B tests/duckfile/check.py $^
+duckfile-reference: $(OUT)/auk
+	@$(BENCH_PYTHON) -B tests/duckfile/reference.py $<
+duckfile-tpch: $(OUT)/auk
+	@$(BENCH_PYTHON) -B tests/duckfile/tpch_read.py $<
+
 test: $(addprefix $(OUT)/,$(CORE_BINS))
 	@$(call run_core,test)
 portable: $(HOST_TARGETS)

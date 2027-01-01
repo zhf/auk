@@ -21,6 +21,7 @@ The [Makefile](Makefile) lists the exact inputs for each executable and binding.
 | [include](include) | Public Auk, catalog and Arrow headers |
 | [src/range](src/range) | Two-column range kernel, prepared SQL, streaming, grouping and spill |
 | [src/io](src/io) | CSV and Parquet inputs, page decoding, positioned file access and disk lookup |
+| [src/duckfile](src/duckfile) | Read-only DuckDB checkpoint metadata, column decoders and scans |
 | [src/storage](src/storage) | Single-table native snapshots, commit and recovery |
 | [src/catalog](src/catalog) | Named tables, SQL binding, join planning, saved programs and Arrow |
 | [src/exec](src/exec) | Execution, budgets, parallel workers, reduction, sorting and windows |
@@ -79,6 +80,18 @@ with aukdb.connect() as db:
 
 For durable tables use `aukdb.connect("readings.aukdb")` in Python or `await require("aukdb").connect("readings.aukdb")` in Node.js. The path names a Auk [catalog directory](docs/STORAGE.md#multi-table-catalogs). Close the database before opening it from another process. Use the in-memory mode for scratch data.
 
+## Read an existing DuckDB database
+
+Close the writer after checkpointing the database. Auk reads supported tables directly from the file, with no conversion step or DuckDB installation.
+
+```sh
+./build/auk duckdb-info analytics.duckdb
+./build/auk query --duckdb analytics.duckdb --sql 'SELECT COUNT(*) FROM sales'
+./build/auk query --attach analytics=analytics.duckdb --sql 'SELECT * FROM analytics.sales LIMIT 10' --header
+```
+
+The [read-only guide](docs/DUCKDB_FILES.md) covers SQL attachment, the C and browser APIs, supported types and encodings, and files that require DuckDB recovery. This preview targets unencrypted, checkpointed files in storage versions 64 and 69. A pending WAL or conflicting writer prevents opening the file.
+
 ## Run a DuckDB C client
 
 The [example](examples/duckdb_client.c) uses `<duckdb.h>` to create an in-memory table, prepare one grouped query, bind two different cutoffs and read the results. Run `make duckdb-example` with FTLC. To link an ordinary C program on macOS or Linux, use
@@ -89,7 +102,7 @@ cc -std=c17 -Icompat/duckdb examples/duckdb_client.c build/compat/libauk_duckdb.
 ./build/client
 ```
 
-The adapter exposes [151 C functions](compat/duckdb/duckdb.h), including named and positional parameters, typed getters, Appenders and data chunks. All queries run inside Auk. Use a single provider per process. The [adapter guide](compat/duckdb/README.md) covers supported SQL, conversions, memory ownership and the optional file registration API. Existing DuckDB database files, extensions, C++ classes and the full DuckDB ABI remain unsupported. The native CLI and saved-plan runtime omit the adapter.
+The adapter exposes [151 C functions](compat/duckdb/duckdb.h), including named and positional parameters, typed getters, Appenders and data chunks. All queries run inside Auk. Use a single provider per process. The [adapter guide](compat/duckdb/README.md) covers supported SQL, conversions, memory ownership and the optional file registration API. The adapter opens supported `.duckdb` files read-only. DuckDB extensions, C++ classes and the full DuckDB ABI remain unsupported. The native CLI and saved-plan runtime omit the adapter.
 
 Run `make duckdb-appender` for a [buffered insert example](examples/duckdb_appender.c). It stages four readings, closes the Appender and checks a filtered aggregate. [Appender ownership and errors](compat/duckdb/README.md#buffered-appends) describes when buffered rows become visible.
 
@@ -476,6 +489,9 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make bench-agent` | Measure startup and raw CSV answers in fresh processes |
 | `make bench-session` | Time keeping 371,905 rows, then filtering and exporting them in separate processes |
 | `make check` | FTLC version, C suites, concurrency, recovery, demos, fixtures, CLI tests and executable size |
+| `make duckfile-test` | Check two frozen formats, locking, read-only behavior, saved plans offline |
+| `make duckfile-reference` | Compare with independent live DuckDB 2.0.1 checkpoints |
+| `make duckfile-tpch` | Check all 22 ordered answers from the same DuckDB database at SF 0.01 |
 | `make duckdb-api-test` | FTLC adapter and C client tests without an external database |
 | `make import-sanitize` | Check CSV imports, width changes and result lifetimes with host ASan and UBSan |
 | `make durability-test` | Interrupt catalog commits and verify recovery |

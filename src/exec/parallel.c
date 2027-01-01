@@ -1,5 +1,20 @@
 #define _POSIX_C_SOURCE 200809L
 #include "exec/execution.h"
+#include <pthread.h>
+
+/* The caller takes one partition. Thread creation failure leaves that
+ * partition to the caller as well, without replaying published results. */
+void r_parallel(unsigned n, void *(*fn)(void *), void *jobs, size_t stride) {
+    pthread_t threads[R_WORKERS];
+    unsigned started = 0;
+    for (unsigned i = 1; i < n; i++) {
+        void *job = (char *)jobs + stride * i;
+        if (!pthread_create(&threads[started], NULL, fn, job)) started++;
+        else fn(job);
+    }
+    fn(jobs);
+    while (started) pthread_join(threads[--started], NULL);
+}
 
 /* A streamed left-deep join pipeline can be partitioned after all of
  * its build sides are ready. Only the resident inputs and completed
@@ -15,7 +30,7 @@ typedef struct {
 
 static void *scan_partition(void *arg) {
     scan_job *job = arg;
-    job->status = job->src->scan_columns(job->src->store, r_probe, job->steps, &job->filter);
+    job->status = r_scan(job->src, r_probe, job->steps, NULL, &job->filter);
     return NULL;
 }
 
@@ -183,7 +198,7 @@ bool r_parallel_scan(context *first, const scan_filter *f) {
         return false;
     const auk_program *p = x->p;
     const source *src = r_find(x->catalog, p->refs[first->s->left - 1].name);
-    if (!src->parallel || src->kind != R_STORED || src->rows < 65536) return false;
+    if (!src->parallel || (src->kind != R_STORED && src->kind != R_DUCKFILE) || src->rows < 65536) return false;
     if (n > src->rows / 32768) n = (unsigned)(src->rows / 32768);
     unsigned depth = 0, extra = 0;
     bool share[R_STAGES] = {0};

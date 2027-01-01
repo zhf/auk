@@ -1263,16 +1263,6 @@ auk_status dc_scan(const column_store *table, visitor emit, void *ctx, const sca
     return AUK_OK;
 }
 
-/* The caller takes one partition. Thread creation failure leaves that
- * partition to the caller as well, without replaying published results. */
 void dc_parallel(unsigned n, void *(*fn)(void *), void *jobs, size_t stride) {
-    pthread_t threads[R_WORKERS];
-    unsigned started = 0;
-    for (unsigned i = 1; i < n; i++) {
-        void *job = (char *)jobs + stride * i;
-        if (!pthread_create(&threads[started], NULL, fn, job)) started++;
-        else fn(job);
-    }
-    fn(jobs);
-    while (started) pthread_join(threads[--started], NULL);
+    r_parallel(n, fn, jobs, stride);
 }

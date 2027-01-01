@@ -61,6 +61,9 @@ typedef struct {
 
 auk_status auk_catalog_create(auk_catalog **out);
 void auk_catalog_destroy(auk_catalog *catalog);
+/* Attach a checkpointed DuckDB file read-only. NULL alias registers main
+ * tables under their original names. Registration is all-or-nothing. */
+auk_status auk_catalog_attach_duckdb(auk_catalog *catalog, const char *path, const char *alias, auk_error *error);
 /* CSV field names come from the header, types from an ordered list such as
  * "bigint,text,decimal(12,2)". Pass NULL for a self-describing file. */
 auk_status auk_catalog_file(auk_catalog *catalog, const char *name, const char *path,

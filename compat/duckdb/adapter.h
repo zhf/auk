@@ -13,7 +13,7 @@ typedef struct {
     size_t max_bytes;
     auk_compile_options sql;
     unsigned workers;
-    bool read_only;
+    bool read_only, explicit_write;
 } dc_options;
 /* One-based text codes are local to a table. Zero never denotes a value,
  * including the empty string. A table's write lock protects growth. */
@@ -276,7 +276,8 @@ typedef enum {
     DC_IMMEDIATE,
     DC_NULLS,
     DC_MACRO,
-    DC_CHECKPOINT
+    DC_CHECKPOINT,
+    DC_ATTACH
 } dc_command;
 typedef struct {
     struct _duckdb_database handle;

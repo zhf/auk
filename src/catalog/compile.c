@@ -38,6 +38,25 @@ auk_status sql_name(parser *p, char *dst) {
     p->at++;
     return AUK_OK;
 }
+
+/* Only explicit host entry points may process ATTACH. Compiling an
+ * arbitrary SELECT (including an agent request) never opens a path. */
+auk_status r_attach_sql(const char *sql, char *path, size_t capacity, char *alias, const char **query) {
+    const char *end = sql + strlen(sql);
+    tok tokens[8];
+    for (unsigned i = 0; i < 8; ++i) {
+        sql = sql_token(tokens + i, sql, end, AUK_NATIVE, true, false);
+        if (!i && !word(tokens[0], "attach")) return query ? AUK_OK : AUK_SYNTAX;
+    }
+    if (tokens[1].kind != STR || !tokens[1].n || !word(tokens[2], "as") || !ident(tokens[3]) ||
+        tokens[4].kind != '(' || !word(tokens[5], "read_only") || tokens[6].kind != ')' ||
+        tokens[7].kind != (query ? ';' : 0))
+        return AUK_SYNTAX;
+    TRY(sql_copy_tok(tokens[3], alias, AUK_NAME));
+    TRY(sql_copy_tok(tokens[1], path, capacity));
+    if (query) *query = sql;
+    return AUK_OK;
+}
 static auk_status query_block(parser *p);
 static auk_status values_query(parser *p);
 bool sql_nested_start(tok t) { return word(t, "select") || word(t, "with") || word(t, "values"); }
@@ -89,6 +108,7 @@ bool sql_clause(tok t) {
 static auk_status series_input(parser *, uint16_t *, bool);
 auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
     char n[AUK_NAME] = {0};
+    size_t qualifier = 0;
     *id = 0;
     int labels = 0;
     if ((word(current(p), "range") || word(current(p), "generate_series")) && p->tokens[p->at + 1].kind == '(') {
@@ -110,8 +130,18 @@ auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
             else return fail(p, AUK_BINDING, "expected information_schema.tables or information_schema.columns");
         }
 #endif
+        /* Resolve only registered DuckDB names. Keep the last component
+         * as the implicit table alias for column references. */
+        while (pop(p, '.')) {
+            char part[AUK_NAME];
+            TRY(sql_name(p, part));
+            qualifier = strlen(n) + 1;
+            if (qualifier + strlen(part) >= AUK_NAME) return AUK_RESOURCE_LIMIT;
+            n[qualifier - 1] = '.';
+            strcpy(n + qualifier, part);
+        }
         for (int i = p->ctes - 1; i >= 0; i--)
-            if (!strcasecmp(n, p->cte[i])) {
+            if (!qualifier && !strcasecmp(n, p->cte[i])) {
                 *id = (uint16_t)(R_SOURCE + p->result[i]);
                 labels = p->cte_labels[i];
                 break;
@@ -119,7 +149,7 @@ auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
         auk_program *a = p->plan;
         if (!*id) {
             source *s = r_find(p->cat, n);
-            if (!s) {
+            if (!s || (qualifier && !s->duck)) {
                 if (p->inside_cte && p->ctes < R_STAGES && !strcasecmp(n, p->cte[p->ctes]))
                     return fail(p, AUK_BINDING, "Circular reference to CTE");
 #ifdef AUK_AGENT
@@ -137,7 +167,7 @@ auk_status sql_relation_id(parser *p, int side, uint16_t *id) {
             }
         }
     }
-    strcpy(p->alias[side], n);
+    strcpy(p->alias[side], n + qualifier);
     tok t = current(p);
     /* Do not consume a join modifier as an implicit alias. Also leave
      * unsupported joins for the parser to reject at the keyword. */

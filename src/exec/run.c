@@ -1632,7 +1632,7 @@ static auk_status indexed_match(context *parent, unsigned index, bool scalar, ce
     }
     const auk_program *p = x->p;
     c->matched = false;
-    if (f->seek && !f->seek->attempted) {
+    if (src->store && f->seek && !f->seek->attempted) {
         for (unsigned j = 0; j < p->stages; j++)
             if (x->seeks[j].table == src->store && x->seeks[j].column == f->column) {
                 f->seek = x->seeks + j;
@@ -1642,7 +1642,7 @@ static auk_status indexed_match(context *parent, unsigned index, bool scalar, ce
     /* Decline a partition if its equality index cannot fit. A serial
      * retry can use the whole budget instead of rescanning per probe. */
     f->stop = &c->matched;
-    TRY(src->scan_columns(src->store, matched_row, &probe, f));
+    TRY(r_scan(src, matched_row, &probe, x->error, f));
     out->as.i = c->matched;
     return AUK_OK;
 }

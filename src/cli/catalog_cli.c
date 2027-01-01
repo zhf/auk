@@ -4,10 +4,14 @@
 #include <inttypes.h>
 
 typedef struct {
+    bool inspect;
     char names[R_TABLES][AUK_NAME];
     const char *paths[R_TABLES], *schemas[R_TABLES];
     const char *macros[R_MACROS];
     int tables, macro_count;
+    size_t workers;
+    const char *database, *alias;
+    char prefix[AUK_NAME];
     dtype types[R_PARAMS];
     cell values[R_PARAMS];
     int params, examples;
@@ -39,6 +43,11 @@ static auk_status table_arg(arguments *a, const char *v, bool schema) {
 }
 static auk_status parse_args(int argc, char **argv, arguments *a) {
     if (argc < 2) return AUK_INVALID;
+    if (argc == 3 && !strcmp(argv[1], "duckdb-info")) {
+        a->inspect = true;
+        a->database = argv[2];
+        return AUK_OK;
+    }
     a->pack = !strcmp(argv[1], "pack");
     a->compile = !strcmp(argv[1], "compile");
     if (!a->pack && !a->compile && strcmp(argv[1], "query") && strcmp(argv[1], "run")) return AUK_INVALID;
@@ -64,7 +73,16 @@ static auk_status parse_args(int argc, char **argv, arguments *a) {
                 else if (strcmp(v, "last")) return AUK_INVALID;
             } else if (!strcmp(k, "--macro") && a->macro_count < R_MACROS) a->macros[a->macro_count++] = v;
             else if (!strcmp(k, "--table") || !strcmp(k, "--schema")) TRY(table_arg(a, v, !strcmp(k, "--schema")));
-            else if (!strcmp(k, "--sql") && !a->sql) a->sql = v;
+            else if (!strcmp(k, "--duckdb") && !a->database) a->database = v;
+            else if (!strcmp(k, "--attach") && !a->database) {
+                const char *eq = strchr(v, '=');
+                if (!eq || eq == v || eq - v >= AUK_NAME || !eq[1]) return AUK_INVALID;
+                memcpy(a->prefix, v, (size_t)(eq - v));
+                a->alias = a->prefix;
+                a->database = eq + 1;
+            } else if (!strcmp(k, "--workers") && !a->workers) {
+                if (!cli_bytes(v, &a->workers) || a->workers > R_WORKERS) return AUK_INVALID;
+            } else if (!strcmp(k, "--sql") && !a->sql) a->sql = v;
             else if (!strcmp(k, "--plan") && !a->plan) a->plan = v;
             else if (!strcmp(k, "--output") && !a->output) a->output = v;
             else if (!strcmp(k, "--expect") && !a->expect && (a->compile || !strcmp(argv[1], "run")))
@@ -171,6 +189,23 @@ static bool csv_text(FILE *f, const char *s, size_t n) {
 }
 bool cli_print_text(const char *s, size_t n) { return csv_text(NULL, s, n); }
 
+static auk_status describe_tables(const auk_catalog *catalog) {
+    if (puts("table_name,column_name,column_type") < 0) return AUK_IO;
+    for (int i = 0; i < catalog->n; i++) {
+        const relation *table = &catalog->entries[i].spec;
+        for (unsigned j = 0; j < table->schema.count; ++j) {
+            const auk_field *col = table->schema.fields + j;
+            char decimal[32];
+            const char *type = r_type_name(col->type, decimal);
+            if (!cli_print_text(table->name, strlen(table->name)) || putchar(',') == EOF ||
+                !cli_print_text(col->name, strlen(col->name)) || putchar(',') == EOF ||
+                !cli_print_text(type, strlen(type)) || putchar('\n') == EOF)
+                return AUK_IO;
+        }
+    }
+    return fflush(stdout) ? AUK_IO : AUK_OK;
+}
+
 static bool print_cell(FILE *f, dtype t, cell x) {
     if (x.is_null) return emit(f, "NULL", 4);
     if (t.id == AUK_TEXT) return csv_text(f, x.as.text, x.length);
@@ -228,6 +263,19 @@ int r_cli(int argc, char **argv) {
     size_t rows = 0;
     if (!rc) rc = auk_catalog_create(&catalog);
 #ifndef AUK_RUNTIME
+    char path[4096] = {0};
+    if (!rc && a.sql && !a.database) {
+        rc = r_attach_sql(a.sql, path, sizeof(path), a.prefix, &a.sql);
+        if (rc) e.message = "expected ATTACH 'file.duckdb' AS name (READ_ONLY); SELECT ...";
+        if (*path) {
+            a.database = path;
+            a.alias = a.prefix;
+        }
+    }
+#endif
+    if (!rc) catalog->workers = (unsigned)a.workers;
+    if (!rc && a.database) rc = auk_catalog_attach_duckdb(catalog, a.database, a.alias, &e);
+#ifndef AUK_RUNTIME
     for (int i = 0; i < a.macro_count && !rc; ++i) rc = auk_catalog_macro(catalog, a.macros[i], &e);
 #endif
     for (int i = 0; i < a.tables && !rc; i++) {
@@ -237,7 +285,8 @@ int r_cli(int argc, char **argv) {
             fprintf(stderr, "auk: %s using generation %" PRIu64 " recovered=%d tail_bytes=%" PRIu64 "\n",
                     a.names[i], info.generation, (int)info.recovered, info.tail_bytes);
     }
-    if (!rc && a.pack) rc = auk_catalog_pack(catalog, a.names[0], a.output, &e);
+    if (!rc && a.inspect) rc = describe_tables(catalog);
+    else if (!rc && a.pack) rc = auk_catalog_pack(catalog, a.names[0], a.output, &e);
     else if (!rc) {
         if (a.plan) rc = r_load_plan(catalog, a.plan, &p, &e.message);
 #ifndef AUK_RUNTIME
@@ -272,7 +321,7 @@ int r_cli(int argc, char **argv) {
             if (rc == AUK_SYNTAX || rc == AUK_BINDING || rc == AUK_CATALOG_ERROR || e.offset)
                 fprintf(stderr, " at byte %zu", e.offset);
         }
-        if (!a.tables && a.sql &&
+        if (!a.tables && !a.database && a.sql &&
             (rc == AUK_ARGUMENT_COUNT || rc == AUK_CATALOG_ERROR ||
              (rc == AUK_BINDING && e.message && !strcmp(e.message, "unknown table"))))
             fputs(" (table queries require --table or --input)", stderr);

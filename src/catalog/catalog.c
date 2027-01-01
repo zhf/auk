@@ -318,6 +318,7 @@ auk_status auk_catalog_create(auk_catalog **out) {
     return *out ? AUK_OK : AUK_NO_MEMORY;
 }
 static void release_source(source *s) {
+    df_release(s->duck);
     free(s->path);
     if (s->file) r_drop(s->file);
     auk_db_close(s->reader);
@@ -803,6 +804,7 @@ static auk_status segment(void *state, const auk_table *t) {
     return scan_pair(t, scan->emit, scan->context, scan->filter);
 }
 auk_status r_scan(const source *s, visitor emit, void *ctx, auk_error *e, const scan_filter *filter) {
+    if (s->kind == R_DUCKFILE) return df_visit(s, emit, ctx, e, filter);
 #ifdef AUK_AGENT
     if (s->kind == R_META) return ag_metadata(s, emit, ctx);
     if (s->kind == R_KEPT) return ag_kept_scan(s, emit, ctx);

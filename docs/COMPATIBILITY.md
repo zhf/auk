@@ -1,6 +1,6 @@
 # Auk compatibility and transactions
 
-Preview.25 supports a subset of the DuckDB 2.0.1 C API and SQL dialect. Auk runs its own compiler and executor. Python and Node.js use the same C implementation. The packages are named `aukdb`. Existing DuckDB database files, extensions, Python relations, data frames and the full DuckDB ABI remain unsupported.
+Preview.25 supports a subset of the DuckDB 2.0.1 C API and SQL dialect. Auk runs its own compiler and executor. Python and Node.js use the same C implementation. The packages are named `aukdb`. Auk reads a [subset of DuckDB database files](DUCKDB_FILES.md) in read-only mode. DuckDB extensions, Python relations, data frames and the full DuckDB ABI remain unsupported.
 
 ## Choosing a client
 

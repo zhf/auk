@@ -85,6 +85,7 @@ duckdb_state duckdb_set_config(duckdb_config cfg, const char *key, const char *v
         if (!strcasecmp(value, "read_only")) opt->read_only = true;
         else if (!strcasecmp(value, "read_write") || !strcasecmp(value, "automatic")) opt->read_only = false;
         else return DuckDBError;
+        opt->explicit_write = !strcasecmp(value, "read_write");
     } else if (!strcasecmp(key, "auk_wide_decimals")) {
         if (!strcasecmp(value, "true")) opt->sql.compact_decimals = false;
         else if (!strcasecmp(value, "false")) opt->sql.compact_decimals = true;
@@ -121,9 +122,10 @@ duckdb_state duckdb_open_ext(const char *path, duckdb_database *out, duckdb_conf
     bool file = path && *path && strcmp(path, ":memory:");
     const char *ext = file ? strrchr(path, '.') : NULL;
     bool durable = ext && !strcmp(ext, ".aukdb");
-    if (file && !durable) {
+    bool duck = ext && !strcasecmp(ext, ".duckdb");
+    if (file && !durable && !duck) {
         if (!ext || (strcmp(ext, ".auk") && strcmp(ext, ".aukpack")))
-            return failure(error, "Auk opens :memory:, .aukdb catalogs or existing .auk or .aukpack files");
+            return failure(error, "Auk opens :memory:, .aukdb catalogs or existing .auk, .aukpack or .duckdb files");
     }
     dc_database *db = calloc(1, sizeof(*db));
     if (!db) return failure(error, "out of memory");
@@ -139,6 +141,10 @@ duckdb_state duckdb_open_ext(const char *path, duckdb_database *out, duckdb_conf
     auk_status rc = auk_catalog_create(&db->catalog);
     if (!rc) db->catalog->workers = db->options.workers;
     if (!rc && durable) rc = dc_disk_open(db, path, &e);
+    else if (!rc && duck) {
+        db->options.read_only = true;
+        rc = db->options.explicit_write ? AUK_READ_ONLY : auk_catalog_attach_duckdb(db->catalog, path, NULL, &e);
+    }
     else if (!rc && file) {
         db->options.read_only = true;
         rc = auk_catalog_file(db->catalog, "events", path, NULL, &e);
