@@ -119,11 +119,14 @@ check: doctor agent-test test demo fixtures sql-contract storage-contract confor
 ubsan:
 	@$(MAKE) OUT=$(OUT)/ubsan OPT="-O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined" \
 	    test agent-test sql-contract storage-contract duckdb-api-test duckfile-test transaction-stress durability-test
-.PHONY: duckfile-test duckfile-reference duckfile-tpch
+.PHONY: duckfile-test duckfile-reference duckfile-upstream duckfile-tpch
 duckfile-test: $(OUT)/auk $(OUT)/auk-runtime $(OUT)/duckfile-client
 	@$(PYTHON) -B tests/duckfile/check.py $^
+	@$(PYTHON) -B tests/duckfile/checkpoints.py $(OUT)/auk
 duckfile-reference: $(OUT)/auk
 	@$(BENCH_PYTHON) -B tests/duckfile/reference.py $<
+duckfile-upstream: $(OUT)/conformance-probe
+	@$(BENCH_PYTHON) -B tests/duckfile/upstream.py $<
 duckfile-tpch: $(OUT)/auk
 	@$(BENCH_PYTHON) -B tests/duckfile/tpch_read.py $<
 

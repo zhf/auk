@@ -56,4 +56,25 @@ The existing catalog limits of 16 tables and 32 columns apply. A row group may c
 
 - `make duckfile-test` checks frozen checkpoints, file integrity, writer exclusion, overlapping readers, saved plans and error cleanup. The [fixture data](../tests/duckfile/checkpoints.json) includes the original SQL and two compressed snapshots.
 - `make duckfile-reference` uses the optional DuckDB 2.0.1 test environment to generate fresh checkpoints, test projections and joins, and verify committed deletes against DuckDB.
+- `make duckfile-upstream` runs the pinned upstream storage tests described below.
 - `make tpch-setup` followed by `make duckfile-tpch` checks the ordered values of all 22 pinned queries against the same SF 0.01 file, including a byte-for-byte check after the queries. This is a correctness test. The resident CSV performance comparison measures a different execution path.
+
+### Upstream storage tests
+
+The [scripts](../tests/duckfile/sources.sha256) and [checkpoint files](../tests/duckfile/checkpoints.tsv) come from [DuckDB 2.0.1 at commit 8d78114e90](https://github.com/duckdb/duckdb/tree/8d78114e90a53823803660bf821f6073ac87da8c/test/sql/storage) under the [DuckDB MIT license](../tests/duckfile/duckdb/LICENSE). Both inventories use SHA-256. The checkpoint manifest names each original test relative to `test/sql/storage`. All upstream inputs are local. The runtime has no DuckDB dependency.
+
+`make check` and `make ubsan` exercise 54 compressed checkpoints offline. For 53 damaged files, Auk must report corruption at the expected stage with no result output. The ALPRD zero-entry dictionary is a valid edge case and must return a non-NULL sum. The tests check file bytes and directory contents after every command.
+
+Run the live comparison with the same Python environment as SQL conformance.
+
+```sh
+python3 -m venv build/duckdb-env
+build/duckdb-env/bin/python -m pip install duckdb==2.0.1
+make duckfile-upstream
+```
+
+The live target confirms all 54 outcomes with DuckDB and replays 56 unmodified SQLLogicTest files. DuckDB handles writes, restarts, and its own storage and memory assertions. The harness checkpoints before reading and copies the file so Auk can acquire a read lock independently. It checks the script's expected answers, compares typed rows with pruning on and off, and verifies the snapshot remains unchanged.
+
+The harness writes version 64 for v1.0.0 tests, including the 16 KiB FSST case. It writes version 69 for the remaining tests, including those requesting intermediate versions for particular codecs. The suite verifies those codecs on supported layouts. It does not establish support for file versions 65–68.
+
+The pinned run compares 147 upstream reads and 160 whole-table scans across 139 snapshots, totaling 3,302,770 visible rows per pruning mode in the table scans. Four [explicitly listed statements](../tests/duckfile/upstream.py) use unsupported expressions or syntax. DuckDB alone checks those 13 loop-expanded answers. Auk still reads every row of the corresponding tables. Any unexpected failure, result difference or type difference in a compared query fails the run.

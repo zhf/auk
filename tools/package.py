@@ -132,7 +132,9 @@ def main(dest):
             for path in Path(folder).rglob("*"):
                 if not skip.isdisjoint(path.parts) or path.is_symlink() or not path.is_file():
                     continue
-                if path.name in ("LICENSE", "DUCKDB-LICENSE") or path.suffix in suffixes:
+                if (path.name in ("LICENSE", "DUCKDB-LICENSE") or path.suffix in suffixes or
+                        path == Path("tests/duckfile/checkpoints.tsv") or
+                        path.match("tests/duckfile/duckdb/data/storage/corrupt/*.db.gz")):
                     files.append(path)
         for path in files:
             (full / path).parent.mkdir(exist_ok=True, parents=True)

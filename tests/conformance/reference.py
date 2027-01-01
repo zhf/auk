@@ -26,11 +26,12 @@ class Answer:
     message: str = ""
 
 
-def connect():
+def connect(path=":memory:", *, read_only=False, **config):
     import duckdb
     if duckdb.__version__ != slt.VERSION:
         raise ValueError(f"expected DuckDB {slt.VERSION}, got {duckdb.__version__}")
-    db = duckdb.connect(":memory:", config={
+    db = duckdb.connect(str(path), read_only=read_only, config={
+        **config,
         "enable_external_access": False, "threads": 1, "memory_limit": "256MB",
     })
     try:

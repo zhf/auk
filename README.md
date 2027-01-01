@@ -489,8 +489,9 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | `make bench-agent` | Measure startup and raw CSV answers in fresh processes |
 | `make bench-session` | Time keeping 371,905 rows, then filtering and exporting them in separate processes |
 | `make check` | FTLC version, C suites, concurrency, recovery, demos, fixtures, CLI tests and executable size |
-| `make duckfile-test` | Check two frozen formats, locking, read-only behavior, saved plans offline |
+| `make duckfile-test` | Check two frozen formats, locking, read-only behavior, saved plans and 54 upstream DuckDB checkpoints offline |
 | `make duckfile-reference` | Compare with independent live DuckDB 2.0.1 checkpoints |
+| `make duckfile-upstream` | Replay 56 [DuckDB storage tests](docs/DUCKDB_FILES.md#upstream-storage-tests) and compare checkpoint reads in both pruning modes |
 | `make duckfile-tpch` | Check all 22 ordered answers from the same DuckDB database at SF 0.01 |
 | `make duckdb-api-test` | FTLC adapter and C client tests without an external database |
 | `make import-sanitize` | Check CSV imports, width changes and result lifetimes with host ASan and UBSan |

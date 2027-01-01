@@ -34,6 +34,8 @@ docs/AGENT_STORIES.md
 /bench/*.csv
 /bench/reference/results/
 /tests/*/README.md
+# Pinned, compressed DuckDB checkpoints used by the offline regression tests.
+!/tests/duckfile/duckdb/data/storage/corrupt/*.db.gz
 
 # macOS metadata
 .DS_Store

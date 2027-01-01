@@ -48,6 +48,7 @@ jobs:
           build/duckdb-env/bin/python -m pip install duckdb==2.0.1 pyarrow==19.0.1
           make -j3 interchange agent-reference
           make duckdb-reference
+          make duckfile-reference duckfile-upstream
           make transaction-test durability-test
           make compare-duckdb-api
           make BATCH_CALLS=4 compare-batch-api

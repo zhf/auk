@@ -16,6 +16,22 @@ import slt
 
 
 class CorpusTest(unittest.TestCase):
+    def test_storage_inventory(self):
+        files = slt.sources(slt.ROOT.parent / "duckfile")
+        counts = {}
+        for name, text in files.items():
+            records = slt.parse(text, storage=True)
+            self.assertEqual(len(records), len({r.key for r in records}), name)
+            for r in records:
+                counts[r.kind] = counts.get(r.kind, 0) + 1
+                if r.kind == "query":
+                    slt.expected_rows(r)
+                if r.kind == "read":
+                    self.assertTrue(r.label, name)
+        self.assertEqual(len(files), 56)
+        self.assertEqual(counts, {"setup": 401, "query": 230, "load": 55, "restart": 42,
+                                  "require": 17, "read": 16, "error": 2})
+
     def test_complete_inventory(self):
         files = slt.sources()
         baseline = json.loads((slt.ROOT / "baseline.json").read_text())

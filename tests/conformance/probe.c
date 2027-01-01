@@ -101,6 +101,7 @@ int main(int argc, char **argv) {
     if (argc < 3)
         return 2;
     auk_compile_options policy = {0};
+    const char *checkpoint = NULL;
     const char *macros[8];
     int count = 0;
     int start = 3;
@@ -108,6 +109,8 @@ int main(int argc, char **argv) {
         const char *option = argv[start++];
         if (!strcmp(option, "--duckdb"))
             policy.dialect = AUK_DUCKDB_2;
+        else if (!strcmp(option, "--checkpoint") && start < argc && !checkpoint)
+            checkpoint = argv[start++];
         else if (!strcmp(option, "--nulls-first"))
             policy.nulls_first = true;
         else if (!strcmp(option, "--scalar-first"))
@@ -138,6 +141,8 @@ int main(int argc, char **argv) {
     auk_error error = {0};
     const char *phase = "fixture";
     auk_status rc = auk_catalog_create(&catalog);
+    if (rc == AUK_OK && checkpoint)
+        rc = auk_catalog_attach_duckdb(catalog, checkpoint, NULL, &error);
     for (int i = 0; rc == AUK_OK && i < count; ++i)
         rc = auk_catalog_macro(catalog, macros[i], &error);
     for (int i = start; rc == AUK_OK && i < argc; i += 3)

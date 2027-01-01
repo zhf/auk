@@ -43,16 +43,17 @@ class Record:
     columns: int = 0
     sort: str = "nosort"
     iteration: str = ""
+    label: str = ""
 
     @property
     def key(self):
         return str(self.line) + self.iteration
 
 
-def parse(text):
+def parse(text, *, storage=False):
     lines = text.splitlines()
     records = []
-    loop = None
+    loops = []
     i = 0
     while i < len(lines):
         line, header = i + 1, lines[i].strip()
@@ -62,25 +63,33 @@ def parse(text):
         # This runner performs only the ordinary execution path in DuckDB.
         if header == "require no_alternative_verify":
             continue
+        if storage and (header == "restart" or header.startswith(("load ", "require "))):
+            records.append(Record(line, header.split()[0], header))
+            continue
+        if storage and re.fullmatch(r"loop \w+ \d+ \d+", header):
+            _, var, lo, hi = header.split()
+            loops.append((len(records), var, map(str, range(int(lo), int(hi)))))
+            continue
         if header.startswith("foreach "):
             fields = header.split()
-            if loop or len(fields) < 3:
+            if (loops and not storage) or len(fields) < 3:
                 raise ValueError(f"line {line} invalid foreach")
-            loop = (len(records), fields[1], fields[2:])
+            loops.append((len(records), fields[1], fields[2:]))
             continue
         if header == "endloop":
-            if not loop:
+            if not loops:
                 raise ValueError(f"line {line} unmatched endloop")
-            start, var, values = loop
+            start, var, values = loops.pop()
             body, records = records[start:], records[:start]
             for j, value in enumerate(values, 1):
                 for r in body:
                     records.append(Record(r.line, r.kind, r.sql.replace("{"+var+"}", value),
                                           r.expected.replace("{"+var+"}", value), r.columns,
-                                          r.sort, f".{j}"))
-            loop = None
+                                          r.sort, f".{j}" + r.iteration, r.label))
             continue
         query = re.fullmatch(r"query\s+([IRT]+)(?:\s+(nosort|rowsort|valuesort))?", header)
+        if storage and not query:
+            query = re.fullmatch(r"query\s+([IRT]+)\s+(sort)\s+(\w+)", header)
         if not query and header not in ("statement ok", "statement error"):
             raise ValueError(f"line {line} unknown SQLLogicTest directive {header!r}")
         body = []
@@ -94,10 +103,18 @@ def parse(text):
             raise ValueError(f"line {line} missing query result separator")
         sql = "\n".join(body[:sep])
         expected = "\n".join(body[sep+1:])
-        if query:
+        if query and query[2] == "sort":
+            if expected:
+                raise ValueError(f"line {line} unexpected result for labeled query")
+            records.append(Record(line, "read", sql, columns=len(query[1]), sort="rowsort", label=query[3]))
+        elif query:
+            if storage:
+                expected = re.sub(r"(?m)^null$", "NULL", expected)
             records.append(Record(line, "query", sql, expected, len(query[1]), query[2] or "nosort"))
         elif header == "statement error":
             records.append(Record(line, "error", sql, expected))
+        elif storage and re.match(r"\s*(BEGIN|COMMIT|CHECKPOINT|TRUNCATE|UPDATE|DELETE|ALTER|ATTACH|USE|WITH)\b", sql, re.I):
+            records.append(Record(line, "setup", sql))
         elif re.match(r"\s*(SELECT|WITH|EXPLAIN|EXECUTE|VALUES)\b", sql, re.I):
             # Success-only reads get a live typed oracle too.
             records.append(Record(line, "read", sql))
@@ -105,7 +122,7 @@ def parse(text):
             records.append(Record(line, "setup", sql))
         else:
             raise ValueError(f"line {line} unsupported setup SQL")
-    if loop:
+    if loops:
         raise ValueError("unclosed foreach")
     return records
 
