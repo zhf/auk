@@ -2,7 +2,6 @@
 
 import importlib.util
 import os
-import platform
 from pathlib import Path
 import re
 import shutil
@@ -23,7 +22,8 @@ def run(*argv, **kwargs):
     subprocess.run(argv, check=True, timeout=300, cwd=tmp, env=env, **kwargs)
 
 
-def install_wheel(wheel):
+def install_wheel():
+    version = (root / "bindings/python/VERSION").read_text().strip()
     python = tmp / "env/bin/python"
     if importlib.util.find_spec("ensurepip"):
         run(sys.executable, "-m", "venv", "env")
@@ -32,7 +32,10 @@ def install_wheel(wheel):
         # Some Linux distributions split ensurepip into a separate package.
         run(sys.executable, "-m", "venv", "--without-pip", "env")
         installer = [sys.executable, "-m", "pip", "--python", python]
-    run(*installer, "install", "--no-index", "--no-deps", wheel)
+    # Let pip match this interpreter's supported wheel tags, including
+    # universal2 on macOS. Never fetch packages or rebuild from the sdist.
+    run(*installer, "install", "--no-index", "--no-deps", "--only-binary=:all:",
+        "--find-links", root / "packages", f"aukdb=={version}")
     return python
 
 
@@ -46,10 +49,7 @@ def symbols(module):
 with tempfile.TemporaryDirectory(dir=root) as directory:
     tmp = Path(directory)
     if language == "python":
-        version = (folder / "VERSION").read_text().strip()
-        abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
-        (wheel,) = (root / "packages").glob(f"aukdb-{version}-{abi}-{abi}-*{platform.machine()}.whl")
-        python = install_wheel(wheel)
+        python = install_wheel()
         run(python, "-I", "-c",
             "from importlib.metadata import metadata; m = metadata('aukdb'); "
             "assert m['Name'] == 'aukdb' and m['Home-page'] == 'https://aukdb.com'")
@@ -88,13 +88,10 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             for order in ("reference-first", "auk-first"):
                 run("node", "--expose-gc", "node_test.js", order)
     elif language == "cross":
-        py = (root / "bindings/python/VERSION").read_text().strip()
         import json
 
         node = json.loads((root / "bindings/node/package.json").read_text())["version"]
-        abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
-        (wheel,) = (root / "packages").glob(f"aukdb-{py}-{abi}-{abi}-*{platform.machine()}.whl")
-        python = install_wheel(wheel)
+        python = install_wheel()
         run(python, "-I", "-c",
             "from importlib.metadata import metadata; m = metadata('aukdb'); "
             "assert m['Name'] == 'aukdb' and m['Home-page'] == 'https://aukdb.com'")
