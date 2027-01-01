@@ -166,6 +166,35 @@ Use `make bench-stream`, `make bench-files` and `make compare` with the optional
 
 Auk uses 64-bit IEEE doubles and pointers that fit in a 64-bit slot. Its SQL build includes `src/range/expr.c`, `src/range/spill.c` and `src/io/disk_join.c` with `src/io/file.c` even when disk spilling is disabled. Host builds use POSIX positioned I/O and a 64-bit file offset. Scratch files are opened only on demand. A disk lookup can be used with both the cursor and materialized APIs. Make sure the process has a writable local temporary directory before enabling spill. The [spill benchmark](../bench/spill.py) and [disk join benchmark](../bench/disk_join.py) use the host-built RSS monitor and Python standard library.
 
+## Browser build
+
+The [browser package](../bindings/wasm/README.md) uses Emscripten separately from native FTLC. The tested SDK is 4.0.23 on Apple silicon. Set `EMCC` to the path to emcc or use it from PATH. The Makefile also recognizes a project-local `.tools/emsdk-auk/upstream/emscripten/emcc`. For a temporary shell setup with the [Emscripten SDK](https://github.com/emscripten-core/emsdk/tree/4.0.23), run the following from the repository root.
+
+```sh
+git clone --depth 1 --branch 4.0.23 https://github.com/emscripten-core/emsdk.git .tools/emsdk
+./.tools/emsdk/emsdk install 4.0.23
+./.tools/emsdk/emsdk activate 4.0.23
+source .tools/emsdk/emsdk_env.sh
+make EMCC=emcc wasm
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build/wasm
+```
+
+The output is a set of ES modules and a Wasm binary. On the localhost page, try `const db = await (await import('/index.mjs')).open()`, then `await db.query('SELECT 6 * 7 AS answer')` and `await db.close()` in the browser console. Use `make wasm-threads` for the optional threaded module. Parallel deployment needs the isolation headers in the [binding guide](../bindings/wasm/README.md#repeated-queries-and-threads). The simple server above serves the default single-threaded build.
+
+The browser tests need Node.js, Python and Chrome. They start a temporary server on loopback and use a fresh profile. Set `AUK_CHROME` to a Chrome or Chromium executable if the Chrome channel is unavailable. The development dependencies below are local to the build directory. The package has no npm runtime dependencies.
+
+```sh
+npm install --prefix build/wasm-test --ignore-scripts --no-fund --no-audit playwright-core@1.58.2 apache-arrow@17.0.0
+make -j2 wasm-test
+make -j2 wasm-ubsan
+make bench-wasm
+make -j2 package-wasm
+```
+
+The [tests](../tests/wasm/suite.mjs) cover both pruning settings, typed parameters, Arrow IPC, local and ranged Parquet, changed remote files, OPFS reload, spill, cached columns and partitioned scans. The [benchmark](../bench/wasm.mjs) saves trial data in `build/wasm/bench.json`. Its timer includes messages between page and worker. The package target tests both builds and uses the SDK's `em-config` to collect notices before writing a local tarball under `build/packages/`.
+
+Both builds use SIMD, link-time optimization and mimalloc for the alignment required by signed 128-bit accumulators. Emscripten warns about the cost of growing a threaded Wasm heap. Growth stays enabled for variable input sizes. The worker copies only the used Arrow buffers before transferring a batch to the page. The optional resident provider reuses Auk's own column storage and predicates from `compat/duckdb`. No external database is linked.
+
 ## Python and Node.js packages
 
 Use CPython 3.10 or later with development headers, Node.js 18 or later with npm and Node-API headers, a host C17 compiler and the existing FTLC build. Only the language packages need these SDKs. The defaults below use Python 3.12.

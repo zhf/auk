@@ -28,7 +28,7 @@ The [Makefile](Makefile) lists the exact inputs for each executable and binding.
 | [src/agent](src/agent) | Read-only file discovery, host policy and bounded JSON for tools |
 | [src/cli](src/cli) | Argument handling and output for both executables |
 | [compat/duckdb](compat/duckdb) | C API and statement dispatch, [resident tables](compat/duckdb/tables) and [vector execution](compat/duckdb/vector) |
-| [bindings](bindings) | Private C interface and the Python and Node.js packages |
+| [bindings](bindings) | Private C interface and the Python, Node.js and [browser](bindings/wasm/) packages |
 
 Private headers shared between modules remain in `src/` and `compat/duckdb/`. The compiler, executor and vector planner each keep their own local state definitions.
 
@@ -43,6 +43,24 @@ Run `make doctor` and, if needed, `make bootstrap`. Build with `make all runtime
 ```
 
 The first query prints an `answer` header followed by `42`. The second returns `9223372036854775808`. The [DuckDB catalog profile](docs/CATALOG.md#scalar-queries-and-profiles) widens integral sums to signed 128-bit HUGEINT. Native BIGINT sums keep their checked final conversion. Both profiles run entirely inside Auk.
+
+## Run in a browser
+
+The [Auk browser preview](bindings/wasm/README.md) runs native catalog SELECT queries in a dedicated Web Worker. It supports typed CSV, flat Parquet, prepared statements, Arrow batches, saved inputs and optional parallel scans of cached columns. See [browser build instructions](docs/TOOLCHAIN.md#browser-build) for Emscripten and browser tests.
+
+Run `make wasm` and serve `build/wasm/` over localhost or HTTPS. From an ES module in that directory, try
+
+```js
+import { open } from './index.mjs';
+const db = await open();
+try {
+    await db.registerCSV('items', 'id,amount\n1,100\n2,-7\n3,24\n', ['bigint', 'bigint']);
+    const result = await db.query('SELECT SUM(amount) AS total FROM items');
+    console.log(result.rows[0][0]); // 117n
+} finally {
+    await db.close();
+}
+```
 
 ## Query files from an agent
 
@@ -482,6 +500,12 @@ Run `make conformance` with DuckDB 2.0.1 in the [optional test environment](docs
 | --- | --- |
 | `make doctor` | Report FTLC and the host platform |
 | `make bootstrap` | Verify or install the pinned compiler under `.tools/` |
+| `make wasm` | Build the single-threaded browser worker and WebAssembly engine |
+| `make wasm-threads` | Build the optional parallel module for isolated pages |
+| `make wasm-test` | Verify both browser builds in headless Chrome |
+| `make wasm-ubsan` | Run the browser tests with undefined-behavior checks |
+| `make bench-wasm` | Measure browser startup, file scans, column caching and grouped queries |
+| `make package-wasm` | Test and pack both browser modules as a local npm archive |
 | `make agent-test` | Check host cancellation, source replacement and the JSON CLI contract |
 | `make agent-reference` | Repeat the agent stories with DuckDB and a Parquet fixture |
 | `make agent-lib` | Build the optional C agent interface with the host compiler |

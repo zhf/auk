@@ -83,6 +83,9 @@ def main(dest):
     exe=dest/"auk"
     version=run(exe,"--version").decode().strip().split()[-1]
     suffix=f"{version}-{platform.system().lower()}-{platform.machine()}"
+    suffixes = {".md", ".sql", ".csv", ".h", ".c", ".cc", ".cpp", ".inc", ".sh", ".sha256"}
+    suffixes.update({".py", ".pyi", ".typed", ".test", ".json", ".toml", ".in"})
+    suffixes.update({".js", ".mjs", ".cjs", ".ts", ".mts"})
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
         runtime=Path(scratch)/("auk-runtime-"+suffix)
         (runtime/"bin").mkdir(parents=True)
@@ -125,8 +128,6 @@ def main(dest):
         extras = ["README.md", "Makefile", ".editorconfig", ".clang-format", ".github/workflows/preview.yml",
                   "bench/reference/requirements.txt"]
         skip = {".venv", "local", "build", "__pycache__", "node_modules", "dist"}
-        suffixes = {".md", ".sql", ".csv", ".h", ".c", ".cc", ".cpp", ".inc", ".sh", ".sha256",
-                    ".py", ".pyi", ".typed", ".test", ".json", ".js", ".ts", ".toml", ".in"}
         files = [Path(name) for name in extras]
         for folder in ("docs", "src", "include", "examples", "tests", "tools", "compat", "bindings", "bench"):
             for path in Path(folder).rglob("*"):

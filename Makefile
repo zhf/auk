@@ -372,6 +372,44 @@ node-test: node-package
 bindings-test: python-test node-test duckdb-libs
 	@$(BIND_PYTHON) -B tests/bindings/install.py $(OUT) cross $(DC_SHARED)
 
+# Optional browser build. Keep emcc and the browser test dependencies out of native builds.
+LOCAL_EMCC := .tools/emsdk-auk/upstream/emscripten/emcc
+EMCC ?= $(if $(wildcard $(LOCAL_EMCC)),$(LOCAL_EMCC),emcc)
+EM_CONFIG_TOOL ?= $(if $(findstring /,$(EMCC)),$(dir $(EMCC)))em-config
+WASM_FLAGS ?= -O3 -msimd128 -flto
+WASM_DIR := $(OUT)/wasm
+WASM_JS := bindings/wasm/index.mjs bindings/wasm/batch.mjs bindings/wasm/worker.mjs bindings/wasm/files.mjs
+WASM_COLUMNS := $(addprefix $(DC_DIR)/,database.c tables/columns.c tables/dictionary.c vector/predicate.c)
+.PHONY: wasm wasm-threads wasm-scripts wasm-test wasm-ubsan bench-wasm package-wasm
+wasm-scripts:
+	@mkdir -p $(WASM_DIR)
+	@cp $(WASM_JS) $(WASM_DIR)/
+# Keep heap growth for browser inputs of unknown size. The JS bridge refreshes
+# its views after allocations and copies every batch out of shared memory.
+wasm-threads: WASM_PARALLEL := -pthread -Wno-error=pthreads-mem-growth -sPTHREAD_POOL_SIZE=3 -sPTHREAD_POOL_SIZE_STRICT=2
+# The wasm32 ABI gives __int128 accumulators 16-byte alignment. The default
+# emcc allocator only guarantees 8, including for heap-allocated contexts.
+wasm wasm-threads: wasm-scripts
+	@"$(EMCC)" $(FLAGS) $(DC_INC) $(WASM_FLAGS) $(WASM_PARALLEL) --no-entry -sMODULARIZE -sENVIRONMENT=worker \
+	    -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=8MB -sSTACK_OVERFLOW_CHECK=2 -sABORTING_MALLOC=0 \
+	    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=FS,UTF8ToString,HEAPU8 \
+	    -sFORCE_FILESYSTEM -o $(WASM_DIR)/$(if $(WASM_PARALLEL),threads,engine).mjs \
+	    $(RUNTIME) $(COMPILER) $(WASM_COLUMNS) bindings/wasm/bridge.c
+wasm-test bench-wasm: wasm wasm-threads
+	@PYTHON="$(PYTHON)" node tests/wasm/browser.cjs $(WASM_DIR) $(if $(filter bench-wasm,$@),--bench)
+wasm-ubsan:
+	@NODE_PATH="$(abspath $(OUT)/wasm-test/node_modules):$$NODE_PATH" $(MAKE) OUT=$(OUT)/wasm-ubsan \
+	    WASM_FLAGS="-O1 -g1 -msimd128 -fsanitize=undefined -fno-sanitize-recover=undefined" wasm-test
+package-wasm: wasm-test
+	@mkdir -p $(OUT)/packages
+	@cp LICENSE bindings/wasm/README.md bindings/wasm/index.d.mts $(WASM_DIR)/
+	@version=$$(awk -F'"' '/^#define AUK_VERSION /{print $$2}' include/auk.h) && test -n "$$version" && \
+	    sed "s/\"VERSION\"/\"$$version\"/" bindings/wasm/package.json > $(WASM_DIR)/package.json
+	@sdk=$$("$(EM_CONFIG_TOOL)" EMSCRIPTEN_ROOT) && \
+	    cat "$$sdk/LICENSE" "$$sdk/system/lib/libc/musl/COPYRIGHT" "$$sdk/system/lib/mimalloc/LICENSE" \
+	    "$$sdk/system/lib/compiler-rt/LICENSE.TXT" > $(WASM_DIR)/NOTICE.txt
+	@cd $(WASM_DIR) && npm pack --silent --pack-destination ../packages
+
 package:
 	@$(MAKE) OUT=$(OUT)/release OPT=-Os all runtime
 	@$(PYTHON) -B tools/package.py $(OUT)/release

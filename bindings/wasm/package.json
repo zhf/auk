@@ -1,0 +1,14 @@
+{
+  "name": "aukdb-wasm",
+  "version": "VERSION",
+  "description": "Auk embedded analytical SQL for browsers",
+  "homepage": "https://aukdb.com",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.mjs",
+  "types": "index.d.mts",
+  "files": [
+    "index.mjs", "index.d.mts", "batch.mjs", "files.mjs", "worker.mjs",
+    "engine.mjs", "engine.wasm", "threads.mjs", "threads.wasm", "NOTICE.txt"
+  ]
+}
