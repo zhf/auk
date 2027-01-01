@@ -170,6 +170,12 @@ static inline int64_t dc_number(const dc_column *col, size_t i) {
     return col->narrow ? ((const int32_t *)col->data)[i] : ((const int64_t *)col->data)[i];
 }
 
+/* A proof for every subscript in this block, including negative base keys. */
+static inline bool dc_in_domain(const dc_column *col, uint64_t base, size_t last) {
+    const auk_block *r = &col->index;
+    return r->has_key && !r->has_null && (uint64_t)r->min - base <= last && (uint64_t)r->max - base <= last;
+}
+
 static inline size_t dc_lower(const dc_column *col, size_t lo, size_t hi, int64_t value) {
     if (!col->narrow) return auk_lower_bound(col->data, lo, hi, value);
     const int32_t *keys = col->data;
@@ -346,9 +352,31 @@ typedef struct {
     bool conditional, direct, unknown_columns;
 } dc_statement;
 
+enum { DC_LANES = 256 };
+
+/* Limit each pass to the remaining output space. This keeps the per-key
+ * loop independent of the number of matches so far. */
+static inline size_t dc_pass_end(size_t pos, size_t end, size_t used) {
+    size_t limit = pos + DC_LANES - used;
+    return limit < end ? limit : end;
+}
+
+static inline size_t dc_range_rows(const int32_t *data, size_t *pos, size_t end, uint64_t low, uint64_t width,
+                                   uint16_t *rows) {
+    size_t i = *pos, n = 0;
+    while (i < end && n < DC_LANES) {
+        size_t limit = dc_pass_end(i, end, n);
+        for (; i < limit; ++i) {
+            rows[n] = (uint16_t)i;
+            n += (uint64_t)data[i] - low < width;
+        }
+    }
+    *pos = i;
+    return n;
+}
+
 /* Stored vectors use the raw 64-bit representation of a scalar. Decimal
  * values are signed coefficients, doubles retain their IEEE bits. */
-enum { DC_LANES = 256 };
 typedef struct {
     const int64_t *data;
     int64_t *upper; /* High limbs for an integer window SUM. */

@@ -9,6 +9,10 @@ static void init_stage(context *c, execution *x, unsigned i) {
     c->s = x->p->steps + i;
     c->opt = x->p->options + i;
     c->on = x->p->joins + i;
+    /* A scalar aggregate can be visited once per correlated probe. Keep
+     * its update and reset loops independent of the filter's node count. */
+    for (unsigned j = c->s->lo; j < c->s->hi; ++j)
+        if (r_agg_op(x->p->code[j].op)) c->aggregates[c->nagg++] = (uint16_t)j;
 }
 
 static auk_status run_forward(execution *, unsigned, context *, row_store *, visitor, void *, const scan_filter *,
@@ -287,6 +291,27 @@ static bool list_terms(context *c, unsigned id, uint16_t *head) {
     return true;
 }
 
+/* A Boolean OR has no string result. Its per-expression scratch can hold
+ * short, equal-width ASCII literals for SUBSTRING(field, 1, width) IN (...).
+ * Comparing the first bytes is exact: a multibyte character cannot match
+ * an ASCII literal, and every successful match ends on a UTF-8 boundary. */
+static void prefix_list(context *c, unsigned id, unsigned head) {
+    const auk_program *p = c->x->p;
+    const ins *value = p->code + p->code[head].a;
+    if (value->op != OP_SUBSTRING || value->val != 1 || !value->length || value->length > 8) return;
+    char *buf = c->scratch[id];
+    unsigned n = 0;
+    for (unsigned i = head; i; i = c->next_test[i]) {
+        const ins *literal = p->code + p->code[i].b;
+        if (n >= R_SCRATCH / 8 - 1 || literal->length != value->length) return;
+        const char *s = p->literals + literal->val;
+        for (unsigned j = 0; j < value->length; ++j)
+            if ((unsigned char)s[j] >= 128) return;
+        memcpy(buf + 8 * ++n, s, value->length);
+    }
+    buf[0] = (char)n;
+}
+
 static auk_status eval_expr(context *c, int id, cell *out) {
     const auk_program *p = c->x->p;
     const ins *n = p->code + id;
@@ -297,10 +322,25 @@ static auk_status eval_expr(context *c, int id, cell *out) {
         uint16_t head = c->list_head[id];
         if (!head) {
             if (!list_terms(c, id, &head)) head = UINT16_MAX;
+            else prefix_list(c, id, head);
             c->list_head[id] = head;
         }
         if (head == UINT16_MAX) break;
         const ins *value = p->code + p->code[head].a;
+        const char *buf = c->scratch[id];
+        if (*buf) {
+            a = c->fields[p->code[value->a].val];
+            out->is_null = a.is_null;
+            if (a.is_null || a.length < value->length) return AUK_OK;
+            uint64_t word = 0;
+            memcpy(&word, a.as.text, value->length);
+            for (int i = 1; i <= *buf; ++i) {
+                uint64_t key;
+                memcpy(&key, buf + 8 * i, 8);
+                out->as.i |= word == key;
+            }
+            return AUK_OK;
+        }
         TRY(eval(c, p->code[head].a, &a));
         if (a.is_null) {
             out->is_null = 1;
@@ -394,9 +434,8 @@ static auk_status eval_expr(context *c, int id, cell *out) {
 }
 void r_reset_totals(context *c) {
     c->has_sets = false;
-    for (int i = c->s->lo; i < c->s->hi; i++) {
-        if (!r_agg_op(c->x->p->code[i].op)) continue;
-        total *t = c->totals + i;
+    for (unsigned j = 0; j < c->nagg; j++) {
+        total *t = c->totals + c->aggregates[j];
         if (t->unique) {
             r_clean(t->unique);
             free(t->unique);
@@ -411,12 +450,10 @@ void r_reset_totals(context *c) {
 static auk_status collect(context *c, total *partial) {
     r_release_held(c);
     const auk_program *p = c->x->p;
-    unsigned first = partial ? 0 : c->s->lo;
-    unsigned end = partial ? c->map.count : c->s->hi;
-    for (unsigned j = first; j < end; j++) {
-        unsigned i = partial ? c->map.ids[j] : j;
+    unsigned end = partial ? c->map.count : c->nagg;
+    for (unsigned j = 0; j < end; j++) {
+        unsigned i = partial ? c->map.ids[j] : c->aggregates[j];
         const ins *n = p->code + i;
-        if (!r_agg_op(n->op)) continue;
         total *t = partial ? partial + j : c->totals + i;
         if (n->b) {
             cell filter;
@@ -652,9 +689,24 @@ static auk_status passes_terms(context *c, unsigned first, bool *pass) {
     for (unsigned j = first; j < c->nterms; j++) {
         cell v;
         unsigned id = c->terms[j];
+        const ins *code = c->x->p->code, *n = code + id;
+        /* A field comparison against another field or an already folded
+         * constant needs no recursive evaluator. The first evaluation of a
+         * cast still occurs at its original position in the AND chain. */
+        if (n->op >= OP_EQ && n->op <= OP_GE) {
+            const ins *a = code + n->a, *b = code + n->b;
+            if (a->op == OP_FIELD && (b->op == OP_FIELD || c->folded[n->b]) &&
+                !r_span(a->type) && !r_real(a->type) && !r_span(b->type) && !r_real(b->type) &&
+                a->type.scale == b->type.scale) {
+                const cell *x = c->fields + a->val, *y = b->op == OP_FIELD ? c->fields + b->val : c->held + n->b;
+                if (x->is_null || y->is_null) unknown = true;
+                else if (!r_compare_int(n->op, x->as.i, y->as.i)) return AUK_OK;
+                continue;
+            }
+        }
         TRY(eval(c, id, &v));
         if (v.is_null) unknown = true;
-        else if (!r_wide(v, c->x->p->code[id].type)) return AUK_OK;
+        else if (!(r_span(n->type) ? r_wide(v, n->type) != 0 : v.as.i != 0)) return AUK_OK;
     }
     *pass = !unknown;
     return AUK_OK;

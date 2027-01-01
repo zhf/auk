@@ -698,6 +698,35 @@ static void *select_keys(void *arg) {
         /* The prepared code already accounts for an absent dictionary
          * word. Nullable blocks still require the guard's UNKNOWN rules. */
         const dc_test *test = job->guard->tests + job->guard->root;
+        /* Propagate a filtered join through a unique index. The output
+         * slots are disjoint, so a miss can write zero without a branch. */
+        const correlation *req = f->required;
+        const dc_column *link = req ? b->columns + f->required_field : NULL;
+        if (req && req->dense && dc_in_domain(link, req->base, req->mask)) {
+            const uint8_t *selected = selected_keys(req);
+            if (!job->guard->root) {
+                for (size_t i = 0; i < b->count; ++i) {
+                    size_t h = (uint64_t)dc_number(link, i) - req->base;
+                    job->keep[(uint64_t)dc_number(keys, i) - idx->base] =
+                        selected ? selected[h] : req->heads[h] != 0;
+                }
+                continue;
+            }
+            if (test->simple && test->op->op == OP_AND && selected) {
+                const dc_test *lo = job->guard->tests + test->a, *hi = job->guard->tests + test->b;
+                const dc_column *col = b->columns + lo->a;
+                if (!col->index.has_null) {
+                    for (size_t i = 0; i < b->count; ++i) {
+                        int64_t v = dc_number(col, i);
+                        bool match = v >= lo->bound.as.i &&
+                                     (hi->op->op == OP_LT ? v < hi->bound.as.i : v <= hi->bound.as.i);
+                        size_t h = (uint64_t)dc_number(link, i) - req->base;
+                        job->keep[(uint64_t)dc_number(keys, i) - idx->base] = match & selected[h];
+                    }
+                    continue;
+                }
+            }
+        }
         if (!f->required && job->guard->root && test->coded && !test->bound.is_null &&
             !b->columns[test->a].index.has_null) {
             const dc_column *col = b->columns + test->a;
@@ -1127,10 +1156,7 @@ auk_status dc_scan(const column_store *table, visitor emit, void *ctx, const sca
         bool check_key = f && f->required;
         if (check_key && f->required->index && !f->required->data &&
             f->required->index->distinct == f->required->index->slots) {
-            const auk_block *block = &b->columns[f->required_field].index;
-            if (!block->has_null && block->has_key &&
-                (uint64_t)block->min - f->required->base <= f->required->mask &&
-                (uint64_t)block->max - f->required->base <= f->required->mask)
+            if (dc_in_domain(b->columns + f->required_field, f->required->base, f->required->mask))
                 check_key = false;
         }
         /* Test a dense inner-join directory in a tight loop before any
@@ -1156,9 +1182,7 @@ auk_status dc_scan(const column_store *table, visitor emit, void *ctx, const sca
         if (swap) early = f->future;
         if (early && !ranged && early->dense) {
             const dc_column *col = b->columns + (swap ? f->future_field : f->required_field);
-            const auk_block *r = &col->index;
-            if (!r->has_null && r->has_key && (uint64_t)r->min - early->base <= early->mask &&
-                (uint64_t)r->max - early->base <= early->mask) {
+            if (dc_in_domain(col, early->base, early->mask)) {
                 probe = col;
                 if (swap) future = false;
                 else check_key = false;
@@ -1174,15 +1198,14 @@ auk_status dc_scan(const column_store *table, visitor emit, void *ctx, const sca
             while (at < b->count) {
                 size_t begin = at, n = 0;
                 if (direct) {
-                    const int32_t *data = keys->data;
-                    while (at < b->count && n < DC_LANES) {
-                        rows[n] = (uint16_t)at;
-                        n += (uint64_t)data[at++] - lo < width;
-                    }
+                    n = dc_range_rows(keys->data, &at, b->count, lo, width, rows);
                 } else {
                     while (at < b->count && n < DC_LANES) {
-                        rows[n] = (uint16_t)at;
-                        n += keep[(uint64_t)dc_number(probe, at++) - early->base];
+                        size_t limit = dc_pass_end(at, b->count, n);
+                        for (; at < limit; ++at) {
+                            rows[n] = (uint16_t)at;
+                            n += keep[(uint64_t)dc_number(probe, at) - early->base];
+                        }
                     }
                 }
                 n = dc_filter_rows(&guard, guard.root, table, b->columns, rows, n);

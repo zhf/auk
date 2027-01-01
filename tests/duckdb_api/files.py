@@ -55,7 +55,12 @@ with tempfile.TemporaryDirectory() as d:
             tag = "" if i % 997 == 0 else f"tag-{i//8192}-{i%100:02}"
             detail = f"東京-{0 if i < 512 else i%390:03}"
             f.write(f"{i:05},{num},{price},{tag},{detail},2000-02-29\r\n")
-    sources = (native, pack, damaged, foreign, valid, bad, bulk, late, split, widths)
+    groups = folder / "groups.csv"
+    with groups.open("w", encoding="utf8", newline="") as f:
+        f.write("id,ref,city,kind,qty\n")
+        for i in range(70013):
+            f.write(f"{i-35000},{(i*13)%70013-35000},c{i%3},k{i%5},{i%97-48}\n")
+    sources = (native, pack, damaged, foreign, valid, bad, bulk, late, split, widths, groups)
     original = {path: path.read_bytes() for path in sources}
     subprocess.run([client,*original], check=True,timeout=90)
     if {p:p.read_bytes() for p in folder.iterdir()} != original:

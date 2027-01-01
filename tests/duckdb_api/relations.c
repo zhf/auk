@@ -135,6 +135,32 @@ static void filters(duckdb_connection c) {
     duckdb_destroy_prepare(&p);
 }
 
+/* Check literals independently of the row evaluator, which is also used
+ * by the unpruned reference. Include a short value and a multibyte prefix. */
+static void prefix_membership(duckdb_connection c) {
+    setup(c, "CREATE TABLE prefixes(i INTEGER,s VARCHAR)");
+    setup(c, "INSERT INTO prefixes VALUES (1,'ab猫'),(2,'cd'),(3,'a'),(4,'éx'),"
+             "(5,'12345678x'),(6,''),(7,NULL)");
+    duckdb_result r = query(c,
+        "SELECT substring(s FROM 1 FOR 2) IN ('ab','cd','xy','ab'),"
+        "substring(s FROM 1 FOR 2) IN ('éx','a','cd'),"
+        "substring(s FROM 1 FOR 8) IN ('12345678','abcdefgh'),"
+        "substring(s FROM 2 FOR 1) IN ('b','x'),"
+        "substring(s FROM 1 FOR 1) IN ('0','1','2','3','4','5','6','7','8','9','c','a') "
+        "FROM prefixes ORDER BY i");
+    CHECK(duckdb_row_count(&r) == 7);
+    const unsigned masks[] = {3, 14, 16, 9, 23};
+    for (unsigned j = 0; j < sizeof(masks) / sizeof(*masks); j++) {
+        for (unsigned i = 0; i < 6; i++) {
+            CHECK(!duckdb_value_is_null(&r, j, i));
+            CHECK(duckdb_value_boolean(&r, j, i) == ((masks[j] >> i) & 1));
+        }
+        CHECK(duckdb_value_is_null(&r, j, 6));
+    }
+    duckdb_destroy_result(&r);
+    setup(c, "DROP TABLE prefixes");
+}
+
 static void expect_error(duckdb_connection c, const char *sql, auk_status expected) {
     current = sql;
     duckdb_prepared_statement p = NULL;
@@ -1091,6 +1117,23 @@ static void grouped_union(duckdb_connection c) {
     compare(c, "SELECT k,COUNT(DISTINCT -(i%31744)) FILTER(i>=0) FROM readings GROUP BY k ORDER BY k",
             false, 0);
     CHECK(launches == 1);
+    /* Duplicates within each worker precede the first wide or negative
+     * value. Widening must discard the earlier duplicates exactly once. */
+    const char *mixed = "SELECT i%2 AS g,COUNT(DISTINCT CASE WHEN i=30000 THEN -1 "
+                        "WHEN i=90001 THEN 65536 ELSE i%10 END) FILTER(i>=0) "
+                        "FROM readings GROUP BY g ORDER BY g";
+    compare(c, mixed, false, 0);
+    r = query(c, mixed);
+    CHECK(duckdb_row_count(&r) == 2);
+    CHECK(duckdb_value_int64(&r, 1, 0) == 6);
+    CHECK(duckdb_value_int64(&r, 1, 1) == 6);
+    duckdb_destroy_result(&r);
+    /* With a small workspace a duplicate-heavy partition switches to a
+     * local hash set before the final combine. */
+    launches = 0;
+    compare(c, "SELECT k,COUNT(DISTINCT i%5) FILTER(i>=0) FROM readings GROUP BY k ORDER BY k",
+            false, 2 * 1024 * 1024);
+    CHECK(launches == 1);
     src->parallel = dc_parallel;
     setup(c, "CREATE TABLE flags2 AS SELECT i AS id, i%13 AS label FROM range(8192) t(i)");
     setup(c, "CREATE TABLE events2 AS SELECT i AS seq, i//8 AS fk FROM range(65536) t(i)");
@@ -1286,6 +1329,12 @@ static void parallel_queries(void) {
     compare(c, "SELECT id,COUNT(amount) FROM ids LEFT JOIN readings ON id=k GROUP BY id", false, 0);
     compare(c, "SELECT id,COUNT(*) FROM ids LEFT JOIN readings ON id=k GROUP BY id", false, 0);
     compare(c, "SELECT id,COUNT(*) FROM ids INNER JOIN readings ON id=k GROUP BY id", false, 0);
+    compare(c, "SELECT id,COUNT(amount) FROM ids INNER JOIN readings ON id=k GROUP BY id", false, 0);
+    /* Every matched build row has NULL in the counted column, while two
+     * probe keys have no matches. Only the latter disappear in an inner join. */
+    setup(c, "CREATE TABLE absent AS SELECT i%31 AS fk,CAST(NULL AS BIGINT) AS v FROM readings");
+    compare(c, "SELECT id,COUNT(v) FROM ids INNER JOIN absent ON id=fk GROUP BY id ORDER BY id", false, 0);
+    compare(c, "SELECT id,COUNT(v) FROM ids LEFT JOIN absent ON id=fk GROUP BY id ORDER BY id", false, 0);
     compare(c,
             "SELECT id,COUNT(amount) FROM ids LEFT JOIN readings ON id=k "
             "AND amount>999999 GROUP BY id",
@@ -1358,6 +1407,7 @@ int main(void) {
     CHECK(!duckdb_open(NULL, &db));
     CHECK(!duckdb_connect(db, &c));
     seek(c);
+    prefix_membership(c);
     count_distributions(c);
     filters(c);
     ordered(c);

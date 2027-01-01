@@ -191,9 +191,18 @@ unsigned dc_fold_block(const dc_fold *f, const batch_query *q, const dc_block *b
     for (size_t base = 0; base < block->count; base += DC_LANES) {
         size_t n = block->count - base;
         if (n > DC_LANES) n = DC_LANES;
-        uint32_t groups[DC_LANES] = {0};
-        for (unsigned j = 0; j < s->ngroup; j++)
-            group_ids(block->columns + s->groups[j], f->coded[j], groups, base, n, span[j]);
+        uint32_t groups[DC_LANES];
+        const dc_column *first = block->columns + s->groups[0];
+        if (s->ngroup == 2 && first->tiny && block->columns[s->groups[1]].tiny) {
+            const dc_column *second = block->columns + s->groups[1];
+            const uint8_t *a = first->data, *b = second->data;
+            uint32_t bias = (uint32_t)first->index.min * span[1] + (uint32_t)second->index.min;
+            for (size_t i = 0; i < n; i++) groups[i] = a[base + i] * span[1] + b[base + i] - bias;
+        } else {
+            memset(groups, 0, n * sizeof(*groups));
+            for (unsigned j = 0; j < s->ngroup; j++)
+                group_ids(block->columns + s->groups[j], f->coded[j], groups, base, n, span[j]);
+        }
         for (unsigned j = 0; j < f->ntests; j++) {
             unsigned column = f->tests[j].column;
             const dc_column *data = block->columns + column;
@@ -215,6 +224,7 @@ unsigned dc_fold_block(const dc_fold *f, const batch_query *q, const dc_block *b
             } else {
                 v->data = v->values;
                 if (op->op == OP_PARAM || op->op == OP_LIT) {
+                    if (base) continue;
                     int64_t value = op->op == OP_PARAM ? q->args[node->val].as.i : node->val;
                     for (size_t i = 0; i < n; i++) v->values[i] = value;
                 } else

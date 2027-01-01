@@ -272,6 +272,11 @@ static void gather(const batch *b, dc_vector *v, unsigned column) {
             return;
         }
         v->nullable = col->index.has_null;
+        if (col->narrow && !v->dict && !v->nullable) {
+            const int32_t *small = col->data;
+            for (size_t i = 0; i < b->n; i++) v->values[i] = small[b->rows[i]];
+            return;
+        }
         if (!col->narrow && !v->dict && !v->nullable) {
             for (size_t i = 0; i < b->n; i++) v->values[i] = data[b->rows[i]];
             return;
@@ -857,13 +862,7 @@ static bool scan_blocks(batch *b, size_t from, size_t until, dc_partials *part, 
                 for (size_t i = 0; i < count; ++i) rows[i] = (uint16_t)(start + i);
                 start += count;
             } else if (keys->narrow && !keys->index.has_null) {
-                /* Compact matching offsets without branching on each key.
-                 * Convert signed values to the same width as the bounds. */
-                const int32_t *data = keys->data;
-                while (count < LANES && start < end) {
-                    rows[count] = (uint16_t)start;
-                    count += (uint64_t)data[start++] - low < width;
-                }
+                count = dc_range_rows(keys->data, &start, end, low, width, rows);
             } else {
                 while (count < LANES && start < end) {
                     start = dc_next(keys, start, end, low, width);
@@ -1164,14 +1163,10 @@ static auk_status ordered_groups(const batch *b) {
     return started ? q->project(q->context) : AUK_OK;
 }
 
-/* A count grouped by the ordered probe key can reduce the build side
- * before joining. Keep the number of matches separate from non-NULLs:
- * a NULL-valued match suppresses outer extension but adds no COUNT(x). */
+/* Only an inner join counting a nullable build field needs to distinguish
+ * no matches (no group) from matches with no values (a zero count). */
 typedef struct {
-    uint32_t matches, valid;
-} count_pair;
-typedef struct {
-    count_pair *counts;
+    uint32_t *counts, *matches;
     const batch_query *q;
     const dc_guard *guard;
     size_t first, end, slots;
@@ -1189,6 +1184,15 @@ static void *count_matches(void *arg) {
         uint8_t keep[AUK_DEFAULT_BLOCK_ROWS];
         bool packed = dc_like_block(job->guard, right, block, keep);
         const dc_column *key = block->columns + job->q->step->rkey;
+        const dc_column *value = job->value < 0 ? NULL : block->columns + job->value;
+        bool nullable = value && value->index.has_null;
+        if (packed && !nullable && !job->matches && key->narrow &&
+            dc_in_domain(key, job->base, job->slots - 1)) {
+            const int32_t *data = key->data;
+            for (size_t i = 0; i < block->count; i++)
+                job->counts[(uint64_t)data[i] - job->base] += keep[i];
+            continue;
+        }
         for (size_t i = 0; i < block->count; i++) {
             if (key->index.has_null && !present(key, i)) continue;
             uint64_t slot = (uint64_t)dc_number(key, i) - job->base;
@@ -1196,9 +1200,8 @@ static void *count_matches(void *arg) {
                 (job->guard->root &&
                  !(packed ? keep[i] : dc_accept(job->guard, job->guard->root, right, block->columns, i))))
                 continue;
-            count_pair *pair = job->counts + slot;
-            pair->matches++;
-            if (job->value < 0 || present(block->columns + job->value, i)) pair->valid++;
+            if (job->matches) job->matches[slot]++;
+            if (!nullable || present(value, i)) job->counts[slot]++;
         }
     }
     return NULL;
@@ -1229,22 +1232,25 @@ static auk_status count_join(batch *b, bool *handled) {
         if (!guard.exact) return AUK_OK;
     }
     unsigned n = q->workers > 1 && q->right->n >= 65536 ? q->workers : 1;
-    size_t slots = span + 1, bytes = slots * sizeof(count_pair);
+    bool separate = false;
+    if (!s->outer && value >= 0)
+        for (const dc_block *block = q->right->first; block; block = block->next)
+            separate |= block->columns[value].index.has_null;
     size_t available = r_available(q->work) / 2;
-    if (bytes > available) return AUK_OK;
+    if (span >= available / sizeof(uint32_t) / (1 + separate)) return AUK_OK;
+    size_t slots = span + 1, stride = slots * (1 + separate), bytes = stride * sizeof(uint32_t);
     if (n > available / bytes) n = (unsigned)(available / bytes);
-    count_pair *counts = r_reserve(q->work, n * bytes);
+    uint32_t *counts = r_reserve(q->work, n * bytes);
     if (!counts) return AUK_OK;
     count_task jobs[R_WORKERS];
-    for (unsigned j = 0; j < n; j++)
-        jobs[j] = (count_task){counts + j * slots,        q,     &guard, q->right->n * j / n,
-                               q->right->n * (j + 1) / n, slots, base,   value};
+    for (unsigned j = 0; j < n; j++) {
+        uint32_t *part = counts + j * stride;
+        jobs[j] = (count_task){part, separate ? part + slots : NULL, q, &guard, q->right->n * j / n,
+                               q->right->n * (j + 1) / n, slots, base, value};
+    }
     dc_parallel(n, count_matches, jobs, sizeof(*jobs));
     for (unsigned j = 1; j < n; j++)
-        for (size_t i = 0; i < slots; i++) {
-            counts[i].matches += jobs[j].counts[i].matches;
-            counts[i].valid += jobs[j].counts[i].valid;
-        }
+        for (size_t i = 0; i < stride; i++) counts[i] += jobs[j].counts[i];
     bool active = false;
     auk_status rc = AUK_OK;
     cell *key = q->fields + s->lkey;
@@ -1252,15 +1258,15 @@ static auk_status count_join(batch *b, bool *handled) {
     for (const dc_block *block = q->left->first; block && !rc; block = block->next) {
         const dc_column *keys = block->columns + s->lkey;
         for (size_t i = 0; i < block->count; i++) {
-            count_pair pair = counts[(uint64_t)dc_number(keys, i) - base];
-            if (!pair.matches && !s->outer) continue;
+            size_t slot = (uint64_t)dc_number(keys, i) - base;
+            if (!s->outer && !counts[slot + (separate ? slots : 0)]) continue;
             if (!active || key->as.i != dc_number(keys, i)) {
                 if (active && (rc = q->project(q->context))) break;
                 *key = (cell){.as.i = dc_number(keys, i)};
                 state->count = 0;
                 active = true;
             }
-            int64_t add = !pair.matches && value < 0 ? 1 : pair.valid;
+            int64_t add = !counts[slot] && value < 0 ? 1 : counts[slot];
             if (__builtin_add_overflow(state->count, add, &state->count)) {
                 rc = AUK_OVERFLOW;
                 break;

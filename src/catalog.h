@@ -165,7 +165,11 @@ typedef enum {
 } opcode;
 
 static inline bool r_compare_int(unsigned op, __int128 x, __int128 y) {
-    return auk_compare((auk_comparison)(op - OP_EQ + CMP_EQ), x, y);
+    /* Bit 0 is less, bit 1 equal, bit 2 greater. Different comparisons
+     * often alternate on every row of a range or a join. */
+    static const uint8_t accept[] = {[OP_EQ] = 2, [OP_NE] = 5, [OP_LT] = 1,
+                                     [OP_LE] = 3, [OP_GT] = 4, [OP_GE] = 6};
+    return op <= OP_GE && ((accept[op] >> (1 + (x > y) - (x < y))) & 1);
 }
 typedef struct {
     int64_t val;
@@ -401,7 +405,7 @@ typedef struct {
     uint64_t *hashes;
     size_t bytes, capacity;
     uint16_t ids[R_NODES], count;
-    bool ordered;
+    bool ordered, defer_distinct;
 } group_map;
 void r_group_reserve(group_map *, row_store *, size_t, size_t);
 auk_status r_count_distinct(group_map *, workspace *, total *, int64_t);

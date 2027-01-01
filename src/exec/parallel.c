@@ -301,6 +301,10 @@ bool r_parallel_scan(context *first, const scan_filter *f) {
             if (part->forward) part->consumer = part + 1;
             orig = orig->consumer;
         }
+        /* The final union removes duplicates, including those within a
+         * single partition. Stage small pairs in arrival order. */
+        group_map *map = &job->steps[depth - 1].map;
+        map->defer_distinct = last->hashed && map->count == 1 && p->code[map->ids[0]].val;
         if (!last->grouped) {
             context *end = job->steps + depth - 1;
             end->out = job->x.results + (last->s - p->steps);

@@ -169,18 +169,38 @@ static auk_status resize_distinct(group_map *m, workspace *w, size_t cap, bool p
     if (cap < m->size || cap > r_available(w) / stride) return AUK_RESOURCE_LIMIT;
     void *table = r_reserve(w, cap * stride);
     if (!table) return AUK_NO_MEMORY;
-    if (packed) {
-        for (size_t i = 0; i < m->size; i++) {
-            uint32_t key = m->packed[i];
-            if (key) *packed_probe(table, cap, key) = key;
-        }
+    /* A long stream of duplicates should not grow a partition in
+     * proportion to the input. Switch to local deduplication after
+     * 1 MiB, or earlier if the next buffer needs much of the workspace. */
+    bool defer = packed && m->defer_distinct && cap <= (1024 * 1024) / stride &&
+                 cap <= r_available(w) / stride / 4;
+    if (defer) {
+        if (m->used) memcpy(table, m->packed, m->used * sizeof(uint32_t));
     } else {
-        for (size_t i = 0; i < m->size; i++) {
+        size_t length = m->defer_distinct ? m->used : m->size;
+        for (size_t i = 0; i < length; i++) {
             distinct_key k = distinct_at(m, i);
-            if (k.owner) *distinct_probe(table, cap, k.owner, k.value) = k;
+            if (!k.owner) continue;
+            if (packed) {
+                uint32_t *slot = packed_probe(table, cap, m->packed[i]);
+                if (!*slot) {
+                    *slot = m->packed[i];
+                    continue;
+                }
+            } else {
+                distinct_key *slot = distinct_probe(table, cap, k.owner, k.value);
+                if (!slot->owner) {
+                    *slot = k;
+                    continue;
+                }
+            }
+            /* Staged duplicates coalesce both on widening and on growth. */
+            m->used--;
+            m->state[k.owner - 1].count--;
         }
     }
     drop_distinct(m, w);
+    m->defer_distinct = defer;
     if (packed) m->packed = table;
     else m->distinct = table;
     m->size = cap;
@@ -214,6 +234,11 @@ auk_status r_count_distinct(group_map *m, workspace *w, total *dst, int64_t valu
     }
     if (m->packed) {
         uint32_t key = ((uint32_t)owner << 16) | (uint32_t)value;
+        if (m->defer_distinct) {
+            m->packed[m->used++] = key;
+            dst->count++;
+            return AUK_OK;
+        }
         uint32_t *slot = packed_probe(m->packed, m->size, key);
         if (!*slot) {
             *slot = key;
@@ -257,7 +282,8 @@ static void *group_values(void *state) {
         offsets[i] = end;
     }
     offsets[job->groups] = end;
-    for (size_t i = 0; i < part->size; i++) {
+    size_t length = part->defer_distinct ? part->used : part->size;
+    for (size_t i = 0; i < length; i++) {
         uint32_t key = part->packed[i];
         if (key) {
             size_t group = part->hashes[(key >> 16) - 1];

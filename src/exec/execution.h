@@ -45,6 +45,7 @@ typedef struct context {
     struct context *parent;
     cell held[R_NODES + 1];
     uint16_t terms[R_NODES], nterms;
+    uint16_t aggregates[R_NODES], nagg;
     bool needed[2 * AUK_FIELDS];
     uint8_t copies, from[AUK_FIELDS], to[AUK_FIELDS];
     bool folded[R_NODES + 1];

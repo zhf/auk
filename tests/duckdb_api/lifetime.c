@@ -622,8 +622,44 @@ static void mixed_widths(const char *path) {
     duckdb_close(&db);
 }
 
+static void compact_groups(const char *path) {
+    duckdb_database db = NULL;
+    duckdb_connection c = NULL;
+    duckdb_config config = NULL;
+    OK(duckdb_create_config(&config));
+    OK(duckdb_set_config(config, "auk_workers", "3"));
+    OK(duckdb_open_ext(NULL, &db, config, NULL));
+    duckdb_destroy_config(&config);
+    OK(duckdb_connect(db, &c));
+    OK(auk_duckdb_register_file(c, "src", path, "bigint,bigint,text,text,bigint", NULL));
+    OK(duckdb_query(c, "CREATE TABLE compact AS SELECT * FROM src", NULL));
+    /* Two byte-wide dictionaries, repeated constants, a negative key
+     * base and a final block that is not a full vector. */
+    int64_t totals[15] = {0}, joined = 0;
+    for (int i = 0; i < 70013; ++i) {
+        int qty = i % 97 - 48;
+        if (qty >= -17) totals[(i % 3) * 5 + i % 5] += (qty + 7) * 3;
+        int b = (i * 13) % 70013, d = (b * 13) % 70013;
+        if (qty < 5 && b % 97 >= 31 && b % 97 < 69 && d % 3 == 2) joined += qty;
+    }
+    duckdb_result r;
+    OK(duckdb_query(c, "SELECT city,kind,CAST(SUM((qty+7)*3) AS BIGINT),COUNT(*) "
+                       "FROM compact WHERE qty>=-17 GROUP BY city,kind ORDER BY city,kind", &r));
+    CHECK(duckdb_row_count(&r) == 15);
+    for (int i = 0; i < 15; ++i) CHECK(duckdb_value_int64(&r, 2, i) == totals[i]);
+    duckdb_destroy_result(&r);
+    OK(duckdb_query(c, "SELECT CAST(SUM(a.qty) AS BIGINT) FROM compact a,compact b,compact d "
+                       "WHERE a.ref=b.id AND b.ref=d.id AND a.qty<5 AND b.qty>=-17 "
+                       "AND b.qty<21 AND d.city='c2'", &r));
+    CHECK(duckdb_row_count(&r) == 1 && duckdb_value_int64(&r, 0, 0) == joined);
+    duckdb_destroy_result(&r);
+    duckdb_disconnect(&c);
+    duckdb_close(&db);
+}
+
 int main(int argc, char **argv) {
-    CHECK(argc == 11);
+    CHECK(argc == 12);
+    compact_groups(argv[11]);
     mixed_widths(argv[10]);
     parallel_import(argv[7], argv[8], argv[9]);
     file_import(argv[5], argv[6]);

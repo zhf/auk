@@ -253,6 +253,10 @@ static bool fill_interval(const build_job *job, const dc_block *block, size_t pa
     } else if (!dc_interval(t->op->op, t->coded ? (int64_t)t->word : t->bound.as.i, &low, &span)) return false;
     const dc_column *keys = block->columns + chain->q->path->key[job->k];
     const branch *child = b->children ? chain->nodes + b->order[b->order[0] == 0] : NULL;
+    if (child && child->index && child->heads == child->index->heads &&
+        child->index->distinct == child->size &&
+        dc_in_domain(block->columns + child->field, child->base, child->size - 1))
+        child = NULL;
     for (size_t i = 0; i < block->count; i++) {
         int64_t v = t->coded ? dc_code(values, i) : dc_number(values, i);
         bool keep = ((uint64_t)v - low <= span) & (!child || lookup_row(child, block, i) != 0);
@@ -529,6 +533,21 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
         !block->columns[pred->column].index.has_null) {
         const branch *b = chain->nodes + root->order[root->order[0] == 0];
         const dc_column *data = block->columns + pred->column;
+        const dc_column *keys = block->columns + b->field;
+        uint64_t low, span;
+        if (b->keys && keys->narrow && data->narrow && dc_in_domain(keys, b->base, b->size - 1) &&
+            dc_interval(pred->op->op, pred->bound.as.i, &low, &span)) {
+            const int32_t *values = data->data, *fk = keys->data;
+            while (i < block->count && count < DC_LANES) {
+                size_t end = dc_pass_end(i, block->count, count);
+                for (; i < end; ++i) {
+                    rows[count] = (uint16_t)i;
+                    count += b->keys[(uint64_t)fk[i] - b->base] & ((uint64_t)values[i] - low <= span);
+                }
+            }
+            *pos = i;
+            return count;
+        }
         while (i < block->count && count < DC_LANES) {
             rows[count] = (uint16_t)i;
             count += (unsigned)(lookup_row(b, block, i) != 0) &
@@ -560,14 +579,15 @@ size_t dc_select_chain(const dc_chain *chain, const dc_block *block, size_t *pos
             /* The block bounds prove every dense subscript is in range.
              * A zero entry still rejects a missing or filtered key. */
             const dc_column *keys = block->columns + lead->field;
-            const auk_block *range = &keys->index;
-            if (lead->heads && range->has_key && !range->has_null &&
-                (uint64_t)range->min - lead->base < lead->size && (uint64_t)range->max - lead->base < lead->size) {
+            if (lead->heads && dc_in_domain(keys, lead->base, lead->size - 1)) {
                 while (i < block->count && matches < DC_LANES) {
-                    uint32_t id = lead->heads[(uint64_t)dc_number(keys, i) - lead->base];
-                    primary[matches] = id;
-                    rows[matches] = (uint16_t)i++;
-                    matches += id != 0;
+                    size_t end = dc_pass_end(i, block->count, matches);
+                    for (; i < end; i++) {
+                        uint32_t id = lead->heads[(uint64_t)dc_number(keys, i) - lead->base];
+                        primary[matches] = id;
+                        rows[matches] = (uint16_t)i;
+                        matches += id != 0;
+                    }
                 }
             } else {
                 while (i < block->count && matches < DC_LANES) {
